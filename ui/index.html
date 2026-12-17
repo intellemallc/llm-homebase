@@ -4,218 +4,344 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GLM Host</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23A47CFF'/%3E%3Cstop offset='1' stop-color='%231FB0AC'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='20' cy='20' r='16' fill='none' stroke='url(%23g)' stroke-width='5' stroke-linecap='round' stroke-dasharray='70 31' transform='rotate(-90 20 20)'/%3E%3Ccircle cx='20' cy='20' r='8' fill='none' stroke='url(%23g)' stroke-width='5' stroke-linecap='round' stroke-dasharray='32 19' transform='rotate(30 20 20)'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;600&display=swap">
   <link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
-<header>
-  <div class="brand">
-    <strong>GLM Host</strong>
-    <span class="muted" id="h-model">glm-4.6v-flash</span>
-  </div>
-  <div class="header-right">
-    <span class="pill" id="h-public" hidden></span>
-    <span class="pill" id="h-state">...</span>
-  </div>
-</header>
 
-<nav id="tabs">
-  <button data-tab="dashboard" class="active">Dashboard</button>
-  <button data-tab="playground">Playground</button>
-  <button data-tab="apitab">API</button>
-  <button data-tab="setup">Setup</button>
-  <button data-tab="metrics">Metrics</button>
-</nav>
+<!-- icons -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="g-brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#A47CFF"/><stop offset="1" stop-color="#1FB0AC"/>
+    </linearGradient>
+  </defs>
+  <symbol id="i-dash" viewBox="0 0 24 24"><path d="M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM12 12l4-4M4.9 19a9 9 0 1 1 14.2 0"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12z"/><path d="M9 11h6M9 14h3"/></symbol>
+  <symbol id="i-api" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M15 7l5 5-5 5"/></symbol>
+  <symbol id="i-setup" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-metrics" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></symbol>
+</svg>
 
-<main>
-  <!-- Dashboard -->
-  <section id="tab-dashboard" class="tab active">
-    <div class="grid two">
-      <div class="card">
-        <h2>Model</h2>
-        <div class="row"><span class="label">Status</span><span id="d-state">...</span></div>
-        <div class="row"><span class="label">Model file</span><span id="d-file">-</span></div>
-        <div class="row"><span class="label">Context</span><span id="d-ctx">-</span></div>
-        <div class="row"><span class="label">Layers on GPU</span><span id="d-layers">-</span></div>
-        <div class="row"><span class="label">Vision</span><span id="d-vision">-</span></div>
-        <div class="row"><span class="label">Running for</span><span id="d-uptime">-</span></div>
-        <div class="hint error" id="d-error" hidden></div>
-        <div class="buttons">
-          <button class="primary" id="btn-start">Start</button>
-          <button id="btn-restart">Restart</button>
-          <button class="danger" id="btn-stop">Stop</button>
-        </div>
-      </div>
-      <div class="card">
-        <h2>Hardware (live)</h2>
-        <div class="meter"><div class="meter-top"><span>GPU memory (VRAM)</span><span id="m-vram">-</span></div><div class="bar-bg"><div class="bar-fg" id="b-vram"></div></div></div>
-        <div class="meter"><div class="meter-top"><span>System memory (RAM)</span><span id="m-ram">-</span></div><div class="bar-bg"><div class="bar-fg" id="b-ram"></div></div></div>
-        <div class="meter"><div class="meter-top"><span>Disk free</span><span id="m-disk">-</span></div><div class="bar-bg"><div class="bar-fg" id="b-disk"></div></div></div>
-        <div class="row"><span class="label">GPU</span><span id="m-gpu">-</span></div>
-        <div class="row"><span class="label">GPU load / temp / power</span><span id="m-gpuload">-</span></div>
-        <div class="row"><span class="label">CPU</span><span id="m-cpu">-</span></div>
+<div class="shell">
+  <aside class="side">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r="16" fill="none" stroke="url(#g-brand)" stroke-width="4" stroke-linecap="round" stroke-dasharray="70 31" transform="rotate(-90 20 20)"/>
+        <circle cx="20" cy="20" r="9" fill="none" stroke="url(#g-brand)" stroke-width="4" stroke-linecap="round" stroke-dasharray="36 21" transform="rotate(30 20 20)"/>
+      </svg>
+      <div>
+        <div class="brand-name">GLM Host</div>
+        <div class="brand-sub" id="h-model">glm-4.6v-flash</div>
       </div>
     </div>
-    <div class="tiles" id="d-tiles"></div>
-    <div class="card">
-      <h2>API</h2>
-      <div class="row"><span class="label">Model name</span><code id="c-model">-</code></div>
-      <div class="row"><span class="label">On this PC</span><code id="c-local">-</code></div>
-      <div class="row"><span class="label">From the internet</span><span id="c-public">-</span></div>
-      <div class="row"><span class="label">API key</span><span><code id="c-key">-</code> <button id="btn-copykey">Copy</button> <button id="btn-newkey">New key</button></span></div>
-      <p class="muted small">Calls through ngrok must send <code>Authorization: Bearer &lt;key&gt;</code>. Calls on this PC don't need it. Code examples and a test button are in the <a href="#" data-goto="apitab">API tab</a>.</p>
-    </div>
-  </section>
 
-  <!-- Playground -->
-  <section id="tab-playground" class="tab">
-    <div class="pg">
-      <div class="card pg-chat">
-        <div class="hint warn" id="pg-notready" hidden>The model is not loaded. <a href="#" data-goto="dashboard">Start it on the Dashboard</a>, then come back.</div>
-        <div class="pg-messages" id="pg-messages">
-          <div class="pg-empty muted" id="pg-empty">Type a message below to chat with the model on this PC.<br>Nothing typed here leaves this computer.</div>
-        </div>
-        <div class="pg-images" id="pg-images" hidden></div>
-        <div class="pg-composer">
-          <textarea id="pg-input" rows="3" placeholder="Message the model. Enter sends, Shift+Enter adds a new line."></textarea>
-          <div class="buttons tight pg-actions">
-            <label class="button" id="pg-attach-label" title="Attach an image (vision)">Image<input type="file" id="pg-attach" accept="image/*" multiple hidden></label>
-            <button class="primary" id="pg-send">Send</button>
-            <button class="danger" id="pg-stop" hidden>Stop</button>
+    <nav id="tabs" aria-label="Sections">
+      <button data-tab="dashboard" class="active"><svg class="ic"><use href="#i-dash"/></svg><span>Dashboard</span></button>
+      <button data-tab="playground"><svg class="ic"><use href="#i-chat"/></svg><span>Playground</span></button>
+      <button data-tab="apitab"><svg class="ic"><use href="#i-api"/></svg><span>API</span></button>
+      <button data-tab="setup"><svg class="ic"><use href="#i-setup"/></svg><span>Setup</span></button>
+      <button data-tab="metrics"><svg class="ic"><use href="#i-metrics"/></svg><span>Metrics</span></button>
+    </nav>
+
+    <div class="side-status">
+      <div class="sstat"><span class="dot" id="h-dot"></span><span id="h-state">Connecting...</span></div>
+      <div class="sstat" id="h-public-row"><span class="dot" id="h-pubdot"></span><span id="h-public">Not public</span></div>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <main>
+      <!-- Dashboard -->
+      <section id="tab-dashboard" class="tab active">
+        <header class="page-head">
+          <div><h1>Dashboard</h1><p>Run the model and see what it takes from this PC.</p></div>
+        </header>
+
+        <div class="hero">
+          <div class="core" aria-label="Memory in use">
+            <svg viewBox="0 0 240 240" class="rings" aria-hidden="true">
+              <circle class="track" cx="120" cy="120" r="104" pathLength="100"/>
+              <circle class="arc vram" id="ring-vram" cx="120" cy="120" r="104" pathLength="100"/>
+              <circle class="track" cx="120" cy="120" r="80" pathLength="100"/>
+              <circle class="arc ram" id="ring-ram" cx="120" cy="120" r="80" pathLength="100"/>
+            </svg>
+            <div class="core-center">
+              <div class="core-state" id="d-state">...</div>
+              <div class="core-sub" id="d-uptime">&nbsp;</div>
+            </div>
+          </div>
+
+          <div class="hero-body">
+            <div class="hero-top">
+              <div class="hero-title">
+                <h2 class="model-name" id="d-alias">glm-4.6v-flash</h2>
+                <p class="muted" id="d-file">-</p>
+              </div>
+              <div class="buttons">
+                <button class="primary" id="btn-start"><svg class="ic"><use href="#i-play"/></svg>Start</button>
+                <button id="btn-restart"><svg class="ic"><use href="#i-restart"/></svg>Restart</button>
+                <button class="danger" id="btn-stop"><svg class="ic"><use href="#i-stop"/></svg>Stop</button>
+              </div>
+            </div>
+
+            <dl class="facts">
+              <div><dt>Context</dt><dd id="d-ctx">-</dd></div>
+              <div><dt>Layers on GPU</dt><dd id="d-layers">-</dd></div>
+              <div><dt>Vision</dt><dd id="d-vision">-</dd></div>
+            </dl>
+            <div class="hint error" id="d-error" hidden></div>
+
+            <div class="mem-keys">
+              <div class="mem-key vram"><span class="sw"></span><div><b id="m-vram">-</b><span>GPU memory (VRAM), outer ring</span></div></div>
+              <div class="mem-key ram"><span class="sw"></span><div><b id="m-ram">-</b><span>System memory (RAM), inner ring</span></div></div>
+              <div class="mem-key plain"><div><b id="m-model-ram">-</b><span>RAM used by the model</span></div></div>
+            </div>
+            <div class="spark-wrap">
+              <div class="spark-head"><span id="spark-label">Last minute, % of capacity</span></div>
+              <div class="spark" id="spark"></div>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="card pg-side">
-        <h2>Settings</h2>
-        <label class="field"><span class="label">System prompt</span>
-          <textarea id="pg-system" rows="5" placeholder="Optional. For example: You are a helpful assistant. Answer briefly."></textarea></label>
-        <label class="field"><span class="label">Temperature <span id="pg-temp-val">0.7</span></span>
-          <input type="range" id="pg-temp" min="0" max="2" step="0.05" value="0.7"></label>
-        <label class="field"><span class="label">Max answer tokens</span>
-          <input type="number" id="pg-max" min="16" max="32768" step="16" value="2048"></label>
-        <label class="check"><input type="checkbox" id="pg-think" checked> Show the model's thinking</label>
-        <div class="buttons"><button id="pg-clear">Clear chat</button></div>
-        <p class="muted small">Chats here call <code>/v1/chat/completions</code> on this PC, so they also show up in Metrics as "this PC". The chat is not saved: it is gone when you reload the page.</p>
-      </div>
-    </div>
-  </section>
 
-  <!-- API -->
-  <section id="tab-apitab" class="tab">
-    <div class="card">
-      <div class="card-head">
-        <h2>Endpoint</h2>
-        <div class="seg" id="ap-target">
-          <button data-target="public" class="active">Public (ngrok)</button>
-          <button data-target="local">This PC</button>
+        <div class="strip" id="d-tiles"></div>
+
+        <div class="duo">
+          <div class="panel">
+            <h3>Hardware</h3>
+            <div class="row"><span class="label">GPU</span><span id="m-gpu">-</span></div>
+            <div class="row"><span class="label">GPU load</span><span id="m-gpuload">-</span></div>
+            <div class="row"><span class="label">Temperature and power</span><span id="m-gputemp">-</span></div>
+            <div class="row"><span class="label">CPU</span><span id="m-cpu">-</span></div>
+            <div class="row col"><div class="row-top"><span class="label">Disk</span><span id="m-disk">-</span></div><div class="bar-bg"><div class="bar-fg" id="b-disk"></div></div></div>
+          </div>
+          <div class="panel">
+            <h3>Connect</h3>
+            <div class="row"><span class="label">Model name</span><code id="c-model">-</code></div>
+            <div class="row"><span class="label">On this PC</span><code id="c-local">-</code></div>
+            <div class="row"><span class="label">From the internet</span><span id="c-public">-</span></div>
+            <div class="row"><span class="label">API key</span><span class="copyline"><code id="c-key" class="secret">-</code><button class="icon-btn" data-copy="c-key" title="Copy API key" aria-label="Copy API key"><svg class="ic"><use href="#i-copy"/></svg></button></span></div>
+            <div class="buttons">
+              <button data-goto="apitab">Open the API tester</button>
+              <button class="ghost" id="btn-newkey">Make a new key</button>
+            </div>
+          </div>
         </div>
-      </div>
-      <div class="hint warn" id="ap-nongrok" hidden></div>
-      <div class="row"><span class="label">Base URL</span><span class="copyline"><code id="ap-base">-</code><button data-copy="ap-base">Copy</button></span></div>
-      <div class="row"><span class="label">Chat endpoint</span><span class="copyline"><code id="ap-chat">-</code><button data-copy="ap-chat">Copy</button></span></div>
-      <div class="row"><span class="label">Model name</span><span class="copyline"><code id="ap-model">-</code><button data-copy="ap-model">Copy</button></span></div>
-      <div class="row"><span class="label">API key</span><span class="copyline"><code id="ap-key">-</code><button data-copy="ap-key">Copy</button></span></div>
-      <div class="row"><span class="label">Header</span><span class="copyline"><code id="ap-header">-</code><button data-copy="ap-header">Copy</button></span></div>
-    </div>
+      </section>
 
-    <div class="card">
-      <div class="card-head">
-        <h2>Check public access</h2>
-        <button class="primary" id="ap-check">Run checks</button>
-      </div>
-      <p class="muted small">Sends three requests from this PC out to the public ngrok URL and back in through the tunnel, the same path an outside app uses. The chat request runs the model, so it takes as long as a normal answer.</p>
-      <table class="table" id="ap-check-table"><tbody><tr><td class="muted">Not run yet.</td></tr></tbody></table>
-    </div>
-
-    <div class="card">
-      <div class="card-head">
-        <h2>Code to copy</h2>
-        <div class="seg" id="ap-lang">
-          <button data-lang="curl" class="active">curl</button>
-          <button data-lang="ps">PowerShell</button>
-          <button data-lang="py">Python</button>
-          <button data-lang="js">JavaScript</button>
+      <!-- Playground -->
+      <section id="tab-playground" class="tab">
+        <header class="page-head">
+          <div><h1>Playground</h1><p>Chat with the model right here. Nothing typed here leaves this PC.</p></div>
+          <button class="ghost" id="pg-clear">Clear chat</button>
+        </header>
+        <div class="pg">
+          <div class="panel pg-chat">
+            <div class="hint warn" id="pg-notready" hidden>The model is not loaded. <a href="#" data-goto="dashboard">Start it on the Dashboard</a>, then come back.</div>
+            <div class="pg-messages" id="pg-messages" aria-live="polite">
+              <div class="pg-empty" id="pg-empty">
+                <svg class="pg-empty-mark" viewBox="0 0 40 40" aria-hidden="true">
+                  <circle cx="20" cy="20" r="16" fill="none" stroke="url(#g-brand)" stroke-width="3" stroke-linecap="round" stroke-dasharray="70 31" transform="rotate(-90 20 20)"/>
+                  <circle cx="20" cy="20" r="9" fill="none" stroke="url(#g-brand)" stroke-width="3" stroke-linecap="round" stroke-dasharray="36 21" transform="rotate(30 20 20)"/>
+                </svg>
+                <p class="pg-empty-title">Ask GLM anything</p>
+                <p class="muted">Try one of these, or type your own below.</p>
+                <div class="pg-suggest">
+                  <button data-suggest="Explain what VRAM is in two sentences.">Explain what VRAM is in two sentences.</button>
+                  <button data-suggest="Write a polite email asking a client to confirm a meeting time.">Write a polite email asking a client to confirm a meeting time.</button>
+                  <button data-suggest="Write a Python function that checks if a string is a palindrome.">Write a Python function that checks if a string is a palindrome.</button>
+                </div>
+              </div>
+            </div>
+            <div class="pg-images" id="pg-images" hidden></div>
+            <div class="pg-composer">
+              <textarea id="pg-input" rows="2" placeholder="Message the model. Enter sends, Shift+Enter adds a new line." aria-label="Message"></textarea>
+              <label class="icon-btn" id="pg-attach-label" title="Attach an image"><svg class="ic"><use href="#i-image"/></svg><input type="file" id="pg-attach" accept="image/*" multiple hidden></label>
+              <button class="primary send" id="pg-send" title="Send" aria-label="Send"><svg class="ic"><use href="#i-send"/></svg></button>
+              <button class="danger send" id="pg-stop" title="Stop" aria-label="Stop" hidden><svg class="ic"><use href="#i-stop"/></svg></button>
+            </div>
+          </div>
+          <div class="panel pg-side">
+            <h3>Settings</h3>
+            <label class="field"><span class="label">System prompt</span>
+              <textarea id="pg-system" rows="5" placeholder="Optional. For example: You are a helpful assistant. Answer briefly."></textarea></label>
+            <label class="field"><span class="label-row"><span class="label">Temperature</span><span id="pg-temp-val">0.70</span></span>
+              <input type="range" id="pg-temp" min="0" max="2" step="0.05" value="0.7"></label>
+            <label class="field"><span class="label">Max answer tokens</span>
+              <input type="number" id="pg-max" min="16" max="32768" step="16" value="2048"></label>
+            <label class="check"><input type="checkbox" id="pg-think" checked> Show the model's thinking</label>
+            <p class="muted small">Chats here use the same <code>/v1/chat/completions</code> endpoint as outside apps, so they appear in Metrics as "this PC". The chat is cleared when you reload the page.</p>
+          </div>
         </div>
-      </div>
-      <div class="snippet"><pre id="ap-snippet"></pre><button class="snippet-copy" data-copy="ap-snippet">Copy</button></div>
-      <p class="muted small" id="ap-snippet-note"></p>
-    </div>
+      </section>
 
-    <div class="card">
-      <div class="card-head"><h2>Send a test request</h2></div>
-      <div class="ap-form">
-        <select id="ap-method"><option>POST</option><option>GET</option></select>
-        <select id="ap-path">
-          <option value="v1/chat/completions">/v1/chat/completions</option>
-          <option value="v1/models">/v1/models</option>
-          <option value="v1/completions">/v1/completions</option>
-        </select>
-        <label class="check"><input type="checkbox" id="ap-usekey" checked> Send the API key</label>
-        <button class="primary" id="ap-send">Send</button>
-      </div>
-      <label class="field"><span class="label">Request body (JSON)</span>
-        <textarea id="ap-body" rows="9" spellcheck="false"></textarea></label>
-      <div class="buttons tight"><button id="ap-reset">Reset body</button></div>
-      <div id="ap-result" hidden>
-        <div class="ap-status"><span class="pill" id="ap-r-status">-</span><span class="muted" id="ap-r-meta"></span></div>
-        <div class="ap-answer" id="ap-r-answer" hidden></div>
-        <div class="snippet"><pre id="ap-r-body"></pre><button class="snippet-copy" data-copy="ap-r-body">Copy</button></div>
-      </div>
-    </div>
-  </section>
+      <!-- API -->
+      <section id="tab-apitab" class="tab">
+        <header class="page-head">
+          <div><h1>API</h1><p>Everything an outside app needs, and a way to check that it works over the internet.</p></div>
+          <div class="seg" id="ap-target" role="group" aria-label="Which address">
+            <button data-target="public" class="active"><svg class="ic"><use href="#i-globe"/></svg>Public (ngrok)</button>
+            <button data-target="local">This PC</button>
+          </div>
+        </header>
 
-  <!-- Setup -->
-  <section id="tab-setup" class="tab">
-    <div class="card">
-      <div class="card-head"><h2>1. System check</h2><button id="btn-check">Run again</button></div>
-      <table class="table" id="check-table"><tbody><tr><td class="muted">Checking...</td></tr></tbody></table>
-      <p class="muted small" id="check-note"></p>
-    </div>
-    <div class="card">
-      <h2>2. llama.cpp (the engine)</h2>
-      <p id="llama-status" class="muted">...</p>
-      <div class="progress" id="install-progress" hidden><div class="bar-bg"><div class="bar-fg" id="install-bar"></div></div><span id="install-msg"></span></div>
-      <div class="buttons"><button class="primary" id="btn-install">Install llama.cpp</button></div>
-    </div>
-    <div class="card">
-      <h2>3. Model</h2>
-      <p class="muted small">GLM-4.6V-Flash, original unquantized weights (<span id="m-quant">BF16</span>, 17.5 GB) plus the vision file (1.7 GB), from <span id="repo-name">-</span>.
-        The model is bigger than an 8 GB GPU, so part of it runs on the CPU.</p>
-      <p id="model-status">...</p>
-      <div class="buttons"><button class="primary" id="btn-download">Download</button></div>
-      <div class="progress" id="download-progress" hidden><div class="bar-bg"><div class="bar-fg" id="download-bar"></div></div><span id="download-msg"></span></div>
-      <p class="muted small" id="estimate-note"></p>
-      <p class="muted small">Settings (context size, GPU layers, vision, ports) are in <code>data\config.json</code>. Stop the host, edit the file, then start it again.</p>
-    </div>
-  </section>
+        <div class="hint warn" id="ap-nongrok" hidden></div>
 
-  <!-- Metrics -->
-  <section id="tab-metrics" class="tab">
-    <div class="tiles" id="m-tiles"></div>
-    <div class="card">
-      <div class="card-head"><h2>Requests per hour, last 24 hours</h2></div>
-      <div class="chart" id="chart"></div>
-      <div class="chart-axis" id="chart-axis"></div>
-    </div>
-    <div class="card">
-      <div class="card-head">
-        <h2>Recent requests</h2>
-        <div class="buttons tight">
-          <a class="button" href="/api/metrics.csv">Export CSV</a>
-          <button class="danger" id="btn-clear">Clear log</button>
+        <div class="duo api-top">
+          <div class="panel">
+            <h3>Endpoint</h3>
+            <div class="row"><span class="label">Base URL</span><span class="copyline"><code id="ap-base">-</code><button class="icon-btn" data-copy="ap-base" aria-label="Copy base URL"><svg class="ic"><use href="#i-copy"/></svg></button></span></div>
+            <div class="row"><span class="label">Chat endpoint</span><span class="copyline"><code id="ap-chat">-</code><button class="icon-btn" data-copy="ap-chat" aria-label="Copy chat endpoint"><svg class="ic"><use href="#i-copy"/></svg></button></span></div>
+            <div class="row"><span class="label">Model name</span><span class="copyline"><code id="ap-model">-</code><button class="icon-btn" data-copy="ap-model" aria-label="Copy model name"><svg class="ic"><use href="#i-copy"/></svg></button></span></div>
+            <div class="row"><span class="label">API key</span><span class="copyline"><code id="ap-key" class="secret">-</code><button class="icon-btn" data-copy="ap-key" aria-label="Copy API key"><svg class="ic"><use href="#i-copy"/></svg></button></span></div>
+            <div class="row"><span class="label">Header</span><span class="copyline"><code id="ap-header" class="secret">-</code><button class="icon-btn" data-copy="ap-header" aria-label="Copy header"><svg class="ic"><use href="#i-copy"/></svg></button></span></div>
+          </div>
+          <div class="panel checks">
+            <div class="panel-head">
+              <h3>Check public access</h3>
+              <button class="primary" id="ap-check">Run checks</button>
+            </div>
+            <p class="muted small">Sends three requests from this PC out to the public ngrok URL and back through the tunnel, the same way an outside app connects. The last one runs the model, so it takes as long as a normal answer.</p>
+            <ol class="checklist" id="ap-check-list">
+              <li data-step="0"><span class="ck"></span><div><b>Public URL answers, and asks for the key</b><span class="muted">Not run yet</span></div></li>
+              <li data-step="1"><span class="ck"></span><div><b>API key is accepted</b><span class="muted">Not run yet</span></div></li>
+              <li data-step="2"><span class="ck"></span><div><b>The model answers through ngrok</b><span class="muted">Not run yet</span></div></li>
+            </ol>
+          </div>
         </div>
-      </div>
-      <div class="table-wrap">
-        <table class="table" id="req-table">
-          <thead><tr><th>Date &amp; time</th><th>From</th><th>Status</th><th class="num">Prompt tok</th><th class="num">Output tok</th><th class="num">Time</th><th class="num">Speed</th><th class="num">VRAM used</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-</main>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Code to copy</h3>
+            <div class="seg small" id="ap-lang" role="group" aria-label="Language">
+              <button data-lang="curl" class="active">curl</button>
+              <button data-lang="ps">PowerShell</button>
+              <button data-lang="py">Python</button>
+              <button data-lang="js">JavaScript</button>
+            </div>
+          </div>
+          <div class="snippet"><pre id="ap-snippet"></pre><button class="icon-btn snippet-copy" data-copy="ap-snippet" aria-label="Copy code"><svg class="ic"><use href="#i-copy"/></svg></button></div>
+          <p class="muted small" id="ap-snippet-note"></p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>Send a test request</h3></div>
+          <div class="ap-form">
+            <select id="ap-method" aria-label="Method"><option>POST</option><option>GET</option></select>
+            <select id="ap-path" aria-label="Endpoint">
+              <option value="v1/chat/completions">/v1/chat/completions</option>
+              <option value="v1/models">/v1/models</option>
+              <option value="v1/completions">/v1/completions</option>
+            </select>
+            <label class="check"><input type="checkbox" id="ap-usekey" checked> Send the API key</label>
+            <span class="grow"></span>
+            <button class="ghost" id="ap-reset">Reset body</button>
+            <button class="primary" id="ap-send">Send request</button>
+          </div>
+          <textarea id="ap-body" rows="9" spellcheck="false" aria-label="Request body (JSON)"></textarea>
+          <div id="ap-result" hidden>
+            <div class="ap-status"><span class="pill" id="ap-r-status">-</span><span class="muted" id="ap-r-meta"></span></div>
+            <div class="ap-answer" id="ap-r-answer" hidden></div>
+            <div class="snippet"><pre id="ap-r-body"></pre><button class="icon-btn snippet-copy" data-copy="ap-r-body" aria-label="Copy response"><svg class="ic"><use href="#i-copy"/></svg></button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Setup -->
+      <section id="tab-setup" class="tab">
+        <header class="page-head">
+          <div><h1>Setup</h1><p>Three steps, top to bottom. Each one only needs doing once.</p></div>
+        </header>
+        <ol class="steps">
+          <li class="step" id="step-check">
+            <span class="step-num">1</span>
+            <div class="panel">
+              <div class="panel-head"><h3>Check this PC</h3><button id="btn-check">Run again</button></div>
+              <table class="table" id="check-table"><tbody><tr><td class="muted">Checking...</td></tr></tbody></table>
+              <p class="muted small" id="check-note"></p>
+            </div>
+          </li>
+          <li class="step" id="step-llama">
+            <span class="step-num">2</span>
+            <div class="panel">
+              <h3>Install llama.cpp, the engine</h3>
+              <p id="llama-status" class="muted">...</p>
+              <div class="progress" id="install-progress" hidden><div class="bar-bg"><div class="bar-fg" id="install-bar"></div></div><span id="install-msg"></span></div>
+              <div class="buttons"><button class="primary" id="btn-install">Install llama.cpp</button></div>
+            </div>
+          </li>
+          <li class="step" id="step-model">
+            <span class="step-num">3</span>
+            <div class="panel">
+              <h3>Download the model</h3>
+              <p class="muted small">GLM-4.6V-Flash, original unquantized weights (<span id="m-quant">BF16</span>, 17.5 GB) plus the vision file (1.7 GB), from <span id="repo-name">-</span>.
+                The model is bigger than an 8 GB GPU, so part of it runs on the CPU.</p>
+              <p id="model-status">...</p>
+              <div class="buttons"><button class="primary" id="btn-download">Download</button></div>
+              <div class="progress" id="download-progress" hidden><div class="bar-bg"><div class="bar-fg" id="download-bar"></div></div><span id="download-msg"></span></div>
+              <p class="muted small" id="estimate-note"></p>
+              <p class="muted small">Settings (context size, GPU layers, vision, ports) are in <code>data\config.json</code>. Stop the host, edit the file, then start it again.</p>
+            </div>
+          </li>
+        </ol>
+      </section>
+
+      <!-- Metrics -->
+      <section id="tab-metrics" class="tab">
+        <header class="page-head">
+          <div><h1>Metrics</h1><p>Every model request: when, from where, how fast, and how much memory it used.</p></div>
+          <div class="buttons tight">
+            <a class="button ghost" href="/api/metrics.csv">Export CSV</a>
+            <button class="danger ghost" id="btn-clear">Clear log</button>
+          </div>
+        </header>
+        <div class="strip" id="m-tiles"></div>
+        <div class="duo charts">
+          <div class="panel">
+            <div class="panel-head"><h3>Requests per hour, last 24 hours</h3></div>
+            <div class="chart" id="chart"></div>
+            <div class="chart-axis" id="chart-axis"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h3>Peak memory per request</h3>
+              <div class="legend"><span class="lg vram">VRAM</span><span class="lg ram">Model RAM</span></div>
+            </div>
+            <div class="memchart" id="memchart"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>Recent requests</h3><span class="muted small">Memory shows the peak during the request, and how much it grew</span></div>
+          <div class="table-wrap">
+            <table class="table" id="req-table">
+              <thead><tr><th>Date and time</th><th>From</th><th>Status</th><th class="num">Prompt tok</th><th class="num">Output tok</th><th class="num">Time</th><th class="num">Speed</th><th>VRAM</th><th>Model RAM</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span>Powered by</span>
+      <span class="foot-brand">Intellema</span>
+    </footer>
+  </div>
+</div>
 
 <div id="tooltip" class="tooltip" hidden></div>
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
 <script src="/ui/app.js"></script>
 </body>
 </html>

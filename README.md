@@ -4,11 +4,11 @@ This folder turns a Windows PC with an NVIDIA GPU into a server for one model, *
 
 - **llama.cpp** as the engine. It has an official Windows CUDA build; vLLM does not run on Windows without WSL.
 - **A control page** at `http://127.0.0.1:8998` with 5 tabs:
-  - **Dashboard:** Start/Stop, live VRAM/RAM/GPU readings, today's numbers, and the API key and URL.
+  - **Dashboard:** Start/Stop, live VRAM and RAM rings with a 5-minute trace, the RAM the model itself uses, GPU readings, today's numbers, and the API key and URL.
   - **Playground:** chat with the model in the browser (system prompt, temperature, images, the model's thinking).
   - **API:** the base URL, key and model name with Copy buttons, ready-made code (curl, PowerShell, Python, JavaScript), a **Run checks** button that tests the public ngrok URL end to end, and a form to send your own test request.
   - **Setup:** system check, Install llama.cpp, Download the model.
-  - **Metrics:** each request with date and time, a 24-hour chart, and CSV export.
+  - **Metrics:** each request with date and time, speed, and the peak VRAM and model RAM it used (plus how much they grew during the request), a 24-hour chart, a memory-per-request chart, and CSV export.
 - **Settings live in `data\config.json`** (no settings form). The defaults are made for this PC.
 - **An OpenAI-compatible API** at `/v1`. It is protected by an API key and ready to share through **ngrok**.
 
@@ -76,7 +76,7 @@ uv run python run.py
   curl.exe http://127.0.0.1:8998/v1/chat/completions -H "Content-Type: application/json" -d "{\"model\":\"glm-4.6v-flash\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hi\"}]}"
   ```
   The first command shows `"ready": true`. The second returns the answer as JSON. With BF16, expect it to take a few seconds.
-- **Metrics tab:** the request appears with date and time, tokens, duration, speed and the VRAM in use.
+- **Metrics tab:** the request appears with date and time, tokens, duration, speed, and the peak VRAM and model RAM during the request.
 
 **Step 6: go public with ngrok** (optional on your PC).
 ```powershell
@@ -196,6 +196,10 @@ Reading the prompt is faster than writing the answer, because the GPU still help
 
 ---
 
+**Memory readings in Metrics:** while each request runs, the host reads the GPU memory in use and the RAM of the model process (`llama-server`) twice a second. The table shows the peak of each, and how much it grew from the start of the request. VRAM is the whole GPU (Windows doesn't report it per program), so other GPU apps count too.
+
+**Fonts:** the control page loads its fonts from Google Fonts. Without internet it falls back to Segoe UI and still works.
+
 ## 5. Troubleshooting
 
 | Problem | Fix |
@@ -221,4 +225,4 @@ Reading the prompt is faster than writing the answer, because the GPU still help
 - **Only the API is public.** The control page and `/api` refuse any request that comes through ngrok, or from anything other than this PC.
 - **API key:** every call through ngrok needs it. Make a new one on the Dashboard (API card → New key) if it leaks; the old one stops working right away.
 - **Keep `data/config.json` private.** It contains the key.
-- **Prompts and answers are not saved.** The metrics store only time, status, token counts, duration, speed, VRAM and the caller's IP address.
+- **Prompts and answers are not saved.** The metrics store only time, status, token counts, duration, speed, VRAM and RAM readings, and the caller's IP address.

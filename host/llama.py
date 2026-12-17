@@ -188,10 +188,23 @@ class Server:
         self.ready_at = 0.0
         self.command = ""
         self.gpu_layers: int | None = None
+        self._ps: psutil.Process | None = None
         self._lock = threading.Lock()
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
+
+    def ram_mb(self) -> int | None:
+        """RAM used by llama-server right now (its working set), or None when it isn't running."""
+        proc = self.proc
+        if proc is None or proc.poll() is not None:
+            return None
+        try:
+            if self._ps is None or self._ps.pid != proc.pid:
+                self._ps = psutil.Process(proc.pid)
+            return self._ps.memory_info().rss // (1024 * 1024)
+        except psutil.Error:
+            return None
 
     def status(self) -> dict:
         return {"state": self.state, "error": self.error, "pid": self.proc.pid if self.running() else None,

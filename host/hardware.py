@@ -72,6 +72,16 @@ def gpu() -> dict | None:
         return {"error": str(e)}
 
 
+def vram_used_mb() -> int | None:
+    """GPU memory in use right now (whole GPU), cheap enough to call several times a second."""
+    if not _init():
+        return None
+    try:
+        return pynvml.nvmlDeviceGetMemoryInfo(pynvml.nvmlDeviceGetHandleByIndex(0)).used // MB
+    except Exception:
+        return None
+
+
 def ram() -> dict:
     vm = psutil.virtual_memory()
     return {"total_mb": vm.total // MB, "used_mb": (vm.total - vm.available) // MB}

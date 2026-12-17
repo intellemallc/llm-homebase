@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import codecs
 import json
 import re
@@ -123,6 +124,7 @@ def state():
     cfg = config.load()
     model, mmproj = modelstore.local_files(cfg)
     hw = hardware.snapshot()
+    hw["model_ram_mb"] = server.ram_mb()
     return {
         "config": public_config(cfg),
         "server": server.status(),
@@ -288,21 +290,49 @@ def _error(status: int, message: str, code: str) -> JSONResponse:
     return JSONResponse({"error": {"message": message, "type": code, "code": code}}, status_code=status)
 
 
-def _log(rec: dict, status: int, usage: dict | None = None, timings: dict | None = None, error: str = "") -> None:
+class MemoryWatch:
+    """Samples GPU memory and the model process's RAM twice a second while one request runs."""
+
+    def __init__(self) -> None:
+        self.base_vram, self.base_ram = hardware.vram_used_mb(), server.ram_mb()
+        self.peak_vram, self.peak_ram = self.base_vram, self.base_ram
+        self._task = asyncio.create_task(self._run())
+
+    async def _run(self) -> None:
+        while True:
+            await asyncio.sleep(0.5)
+            self.sample()
+
+    def sample(self) -> None:
+        v, r = hardware.vram_used_mb(), server.ram_mb()
+        if v is not None:
+            self.peak_vram = max(v, self.peak_vram or 0)
+        if r is not None:
+            self.peak_ram = max(r, self.peak_ram or 0)
+
+    def stop(self) -> dict:
+        self._task.cancel()
+        self.sample()
+        delta = lambda peak, base: peak - base if peak is not None and base is not None else None  # noqa: E731
+        return {"vram_mb": self.peak_vram, "vram_delta_mb": delta(self.peak_vram, self.base_vram),
+                "ram_mb": self.peak_ram, "ram_delta_mb": delta(self.peak_ram, self.base_ram)}
+
+
+def _log(rec: dict, status: int, usage: dict | None = None, timings: dict | None = None, error: str = "",
+         watch: MemoryWatch | None = None) -> None:
     usage, timings = usage or {}, timings or {}
     ms = int((time.time() - rec["ts"]) * 1000)
     out_tokens = usage.get("completion_tokens") or timings.get("predicted_n")
     tps = timings.get("predicted_per_second") or (out_tokens / (ms / 1000) if out_tokens and ms else None)
-    g = hardware.gpu()
-    metrics.record({**rec, "status": status, "duration_ms": ms,
+    memory = watch.stop() if watch else {"vram_mb": hardware.vram_used_mb(), "ram_mb": server.ram_mb()}
+    metrics.record({**rec, **memory, "status": status, "duration_ms": ms,
                     "prompt_tokens": usage.get("prompt_tokens") or timings.get("prompt_n"),
                     "completion_tokens": out_tokens,
                     "tps": round(tps, 1) if tps else None,
-                    "vram_mb": g.get("vram_used_mb") if g else None,
                     "error": error[:500]})
 
 
-async def _relay(resp: httpx.Response, rec: dict, logged: bool) -> AsyncIterator[bytes]:
+async def _relay(resp: httpx.Response, rec: dict, logged: bool, watch: MemoryWatch | None) -> AsyncIterator[bytes]:
     """Pass the stream through and pick token counts out of it for the log."""
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     buf, usage, timings, error = "", {}, {}, ""
@@ -328,7 +358,7 @@ async def _relay(resp: httpx.Response, rec: dict, logged: bool) -> AsyncIterator
     finally:
         await resp.aclose()
         if logged:
-            _log(rec, 500 if error else 200, usage, timings, error)
+            _log(rec, 500 if error else 200, usage, timings, error, watch)
 
 
 @app.api_route("/v1/{path:path}", methods=["GET", "POST"])
@@ -365,17 +395,18 @@ async def v1(path: str, request: Request):
     if request.url.query:
         url += "?" + request.url.query
     http: httpx.AsyncClient = request.app.state.http
+    watch = MemoryWatch() if logged else None
     upstream = http.build_request(request.method, url, content=body,
                                   headers={"content-type": request.headers.get("content-type", "application/json")})
     try:
         resp = await http.send(upstream, stream=True)
     except httpx.HTTPError as e:
         if logged:
-            _log(rec, 502, error=str(e))
+            _log(rec, 502, error=str(e), watch=watch)
         return _error(502, f"Could not reach the model server: {e}", "upstream_error")
 
     if stream and resp.status_code == 200:
-        return StreamingResponse(_relay(resp, rec, logged), media_type="text/event-stream",
+        return StreamingResponse(_relay(resp, rec, logged, watch), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     data = await resp.aread()
@@ -390,6 +421,6 @@ async def v1(path: str, request: Request):
                 error = str(err.get("message", err) if isinstance(err, dict) else err)
         except (ValueError, AttributeError):
             error = data[:300].decode("utf-8", "replace") if resp.status_code >= 400 else ""
-        _log(rec, resp.status_code, usage, timings, error)
+        _log(rec, resp.status_code, usage, timings, error, watch)
     return Response(data, status_code=resp.status_code,
                     media_type=resp.headers.get("content-type", "application/json"))

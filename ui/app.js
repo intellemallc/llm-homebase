@@ -4,8 +4,12 @@
 const $ = (id) => document.getElementById(id);
 let S = null;            // last /api/state
 let publicUrl = null;
-let ngrokInfo = null;   // last /api/ngrok
+let ngrokInfo = null;    // last /api/ngrok
 let tab = "dashboard";
+let lastMetrics = null;  // last /api/metrics
+const HIST = [];         // live memory samples for the Dashboard trace: {t, vram, vramTotal, ram, ramTotal}
+const HIST_SECONDS = 300;
+const SVGNS = "http://www.w3.org/2000/svg";
 
 // ---------- helpers ----------
 async function api(path, opts = {}) {
@@ -22,9 +26,17 @@ const gb = (mb) => (mb == null ? "-" : (mb / 1024).toFixed(1) + " GB");
 const gbBytes = (b) => (b ? (b / 1024 ** 3).toFixed(1) + " GB" : "-");
 const fmtNum = (n) => (n == null ? "-" : Number(n).toLocaleString());
 const fmtMs = (ms) => (ms == null ? "-" : ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s");
-const fmtTime = (ts) => new Date(ts * 1000).toLocaleString();
+const fmtTime = (ts) => new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function fmtDelta(mb) {
+  if (mb == null) return "";
+  if (Math.abs(mb) < 1) return "no change";
+  const sign = mb > 0 ? "+" : "−";
+  const a = Math.abs(mb);
+  return sign + (a < 1024 ? a + " MB" : (a / 1024).toFixed(1) + " GB");
+}
 function fmtAge(sec) {
-  if (!sec) return "-";
+  if (!sec) return "";
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
   return h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`;
 }
@@ -38,7 +50,7 @@ function toast(msg, bad = false) {
   t.className = "toast" + (bad ? " bad" : "");
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), bad ? 7000 : 3500);
+  toastTimer = setTimeout(() => (t.hidden = true), bad ? 7000 : 3000);
 }
 function setBar(id, used, total, warnAt = 0.85, badAt = 0.95) {
   const el = $(id);
@@ -46,9 +58,28 @@ function setBar(id, used, total, warnAt = 0.85, badAt = 0.95) {
   el.style.width = (f * 100).toFixed(1) + "%";
   el.className = "bar-fg" + (f >= badAt ? " bad" : f >= warnAt ? " warn" : "");
 }
+function svg(tag, attrs = {}, parent) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (parent) parent.appendChild(el);
+  return el;
+}
+function showTip(ev, html) {
+  const tt = $("tooltip");
+  tt.innerHTML = html;
+  tt.hidden = false;
+  const x = Math.min(ev.clientX + 14, window.innerWidth - tt.offsetWidth - 10);
+  const y = ev.clientY - tt.offsetHeight - 12 < 8 ? ev.clientY + 16 : ev.clientY - tt.offsetHeight - 12;
+  tt.style.left = x + "px";
+  tt.style.top = y + "px";
+}
+const hideTip = () => ($("tooltip").hidden = true);
+const tipRow = (color, text) => `<div class="tt-r"><span class="tt-sw" style="background:${color}"></span>${text}</div>`;
+const VRAM_C = "#A47CFF", RAM_C = "#1FB0AC";
+
 const STATE_LABEL = {
-  stopped: ["Stopped", ""], starting: ["Loading model...", "warn"], ready: ["Ready", "ok"],
-  stopping: ["Stopping...", "warn"], error: ["Error", "bad"],
+  stopped: ["Stopped", ""], starting: ["Loading", "warn"], ready: ["Ready", "ok"],
+  stopping: ["Stopping", "warn"], error: ["Error", "bad"],
 };
 
 // ---------- tabs ----------
@@ -58,8 +89,10 @@ function showTab(name) {
   document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + name));
   if (tab === "setup") runCheck();
   if (tab === "metrics" || tab === "dashboard") loadMetrics();
+  if (tab === "dashboard") drawSpark();
   if (tab === "apitab") loadNgrok();
   if (tab === "playground") $("pg-input").focus();
+  window.scrollTo(0, 0);
 }
 document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 document.addEventListener("click", (ev) => {
@@ -68,7 +101,7 @@ document.addEventListener("click", (ev) => {
   const copy = ev.target.closest("[data-copy]");
   if (copy) {
     const text = $(copy.dataset.copy).textContent;
-    navigator.clipboard.writeText(text).then(() => toast("Copied."), () => toast("Could not copy. Select the text and press Ctrl+C.", true));
+    navigator.clipboard.writeText(text).then(() => toast("Copied to the clipboard."), () => toast("Could not copy. Select the text and press Ctrl+C.", true));
   }
 });
 
@@ -78,38 +111,51 @@ async function refresh() {
     S = await api("/api/state");
   } catch (e) {
     $("h-state").textContent = "Host offline";
-    $("h-state").className = "pill bad";
+    $("h-dot").className = "dot bad";
     return;
   }
-  renderHeader();
+  sampleMemory();
+  renderSide();
   renderDashboard();
   renderSetup();
-  renderApi();
+  renderConnect();
   renderPlayground();
   renderApiTab();
 }
 
-function renderHeader() {
-  const [label, cls] = STATE_LABEL[S.server.state] || [S.server.state, ""];
-  $("h-state").textContent = "Model: " + label;
-  $("h-state").className = "pill " + cls;
-  $("h-model").textContent = S.config.alias;
-  const p = $("h-public");
-  p.hidden = !publicUrl;
-  if (publicUrl) { p.textContent = "Public: " + publicUrl.replace("https://", ""); p.className = "pill ok"; }
+function sampleMemory() {
+  const g = S.hardware.gpu, r = S.hardware.ram;
+  HIST.push({ t: Date.now() / 1000, vram: g && !g.error ? g.vram_used_mb : null, vramTotal: g && !g.error ? g.vram_total_mb : null,
+              ram: r.used_mb, ramTotal: r.total_mb });
+  const cut = Date.now() / 1000 - HIST_SECONDS;
+  while (HIST.length && HIST[0].t < cut) HIST.shift();
 }
 
+function renderSide() {
+  const [label, cls] = STATE_LABEL[S.server.state] || [S.server.state, ""];
+  $("h-state").textContent = "Model " + label.toLowerCase();
+  $("h-dot").className = "dot " + cls;
+  $("h-model").textContent = S.config.alias;
+  $("h-public").textContent = publicUrl ? publicUrl.replace("https://", "") : "Not public (ngrok off)";
+  $("h-pubdot").className = "dot " + (publicUrl ? "ok" : "");
+  $("h-public-row").title = publicUrl || "";
+}
+
+// ---------- dashboard ----------
 function renderDashboard() {
   const sv = S.server, cfg = S.config, hw = S.hardware;
-  const [label] = STATE_LABEL[sv.state] || [sv.state];
+  const [label, cls] = STATE_LABEL[sv.state] || [sv.state, ""];
   $("d-state").textContent = label;
-  $("d-file").textContent = S.model.downloaded ? `${S.model.file} (${gbBytes(S.model.size)})` : "not downloaded";
+  $("d-state").className = "core-state " + cls;
+  $("d-uptime").textContent = sv.state === "ready" && sv.ready_at ? "up " + fmtAge(Date.now() / 1000 - sv.started_at)
+    : sv.state === "starting" ? "this takes 10–60 s" : S.model.downloaded ? "press Start" : "see Setup";
+  $("d-alias").textContent = cfg.alias;
+  $("d-file").textContent = S.model.downloaded ? `${S.model.file}, ${gbBytes(S.model.size)}` : "Model not downloaded yet. Go to Setup.";
   $("d-ctx").textContent = fmtNum(cfg.ctx) + " tokens";
   const e = S.estimate;
-  $("d-layers").textContent = (e.full_gpu ? `all ${e.total_layers}` : `${e.gpu_layers} of ${e.total_layers} (rest on CPU)`) +
-    (e.auto ? " · automatic" : "") + (sv.gpu_layers == null ? " · planned" : "");
-  $("d-vision").textContent = cfg.vision === "off" ? "Off" : !S.model.vision_file ? "No vision file" : cfg.vision === "cpu" ? "On (CPU)" : "On (GPU)";
-  $("d-uptime").textContent = sv.state === "ready" && sv.ready_at ? fmtAge(Date.now() / 1000 - sv.started_at) : "-";
+  $("d-layers").textContent = (e.full_gpu ? `All ${e.total_layers}` : `${e.gpu_layers} of ${e.total_layers}`) +
+    (e.auto ? ", automatic" : "") + (sv.gpu_layers == null ? " (planned)" : "");
+  $("d-vision").textContent = cfg.vision === "off" ? "Off" : !S.model.vision_file ? "No vision file" : cfg.vision === "cpu" ? "On, runs on CPU" : "On, runs on GPU";
   $("d-error").hidden = !sv.error;
   $("d-error").textContent = sv.error || "";
   const busy = ["starting", "ready", "stopping"].includes(sv.state);
@@ -118,23 +164,73 @@ function renderDashboard() {
   $("btn-restart").disabled = !busy;
 
   const g = hw.gpu;
-  if (g && !g.error) {
-    $("m-vram").textContent = `${gb(g.vram_used_mb)} / ${gb(g.vram_total_mb)}`;
-    setBar("b-vram", g.vram_used_mb, g.vram_total_mb);
-    $("m-gpu").textContent = `${g.name} (driver ${g.driver})`;
-    $("m-gpuload").textContent = `${g.util ?? "-"}% / ${g.temp ?? "-"} °C / ${g.power_w ?? "-"} W`;
+  const gpuOk = g && !g.error;
+  $("ring-vram").style.strokeDasharray = `${gpuOk ? Math.max(0.5, (g.vram_used_mb / g.vram_total_mb) * 100) : 0} 100`;
+  $("ring-ram").style.strokeDasharray = `${Math.max(0.5, (hw.ram.used_mb / hw.ram.total_mb) * 100)} 100`;
+  $("m-vram").textContent = gpuOk ? `${gb(g.vram_used_mb)} of ${gb(g.vram_total_mb)}` : "No NVIDIA GPU";
+  $("m-ram").textContent = `${gb(hw.ram.used_mb)} of ${gb(hw.ram.total_mb)}`;
+  $("m-model-ram").textContent = hw.model_ram_mb != null ? gb(hw.model_ram_mb) : "Not running";
+  if (gpuOk) {
+    $("m-gpu").textContent = `${g.name}, driver ${g.driver}`;
+    $("m-gpuload").textContent = g.util != null ? g.util + "%" : "-";
+    $("m-gputemp").textContent = `${g.temp ?? "-"} °C, ${g.power_w ?? "-"} W`;
   } else {
-    $("m-vram").textContent = "no NVIDIA GPU found";
-    $("m-gpu").textContent = (g && g.error) || "-";
+    $("m-gpu").textContent = (g && g.error) || "No NVIDIA GPU found";
     $("m-gpuload").textContent = "-";
+    $("m-gputemp").textContent = "-";
   }
-  $("m-ram").textContent = `${gb(hw.ram.used_mb)} / ${gb(hw.ram.total_mb)}`;
-  setBar("b-ram", hw.ram.used_mb, hw.ram.total_mb);
-  const usedDisk = hw.disk.total_mb - hw.disk.free_mb;
-  $("m-disk").textContent = `${gb(hw.disk.free_mb)} free of ${gb(hw.disk.total_mb)}`;
-  setBar("b-disk", usedDisk, hw.disk.total_mb, 0.9, 0.97);
   $("m-cpu").textContent = `${hw.cpu.percent}% of ${hw.cpu.count} threads`;
+  $("m-disk").textContent = `${gb(hw.disk.free_mb)} free of ${gb(hw.disk.total_mb)}`;
+  setBar("b-disk", hw.disk.total_mb - hw.disk.free_mb, hw.disk.total_mb, 0.9, 0.97);
+  if (tab === "dashboard") drawSpark();
 }
+
+// Live trace of VRAM and RAM, both as % of their own capacity so they share one axis.
+function drawSpark() {
+  const box = $("spark");
+  const W = box.clientWidth, H = box.clientHeight;
+  if (!W) return;
+  box.innerHTML = "";
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "VRAM and RAM use over the last 5 minutes" }, box);
+  const defs = svg("defs", {}, root);
+  for (const [id, c] of [["fill-vram", VRAM_C], ["fill-ram", RAM_C]]) {
+    const lg = svg("linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+    svg("stop", { offset: 0, "stop-color": c, "stop-opacity": 0.22 }, lg);
+    svg("stop", { offset: 1, "stop-color": c, "stop-opacity": 0 }, lg);
+  }
+  // The window grows with the page's age (1 to 5 minutes), so a fresh page isn't mostly empty.
+  const now = Date.now() / 1000;
+  const span = Math.min(HIST_SECONDS, Math.max(60, HIST.length ? now - HIST[0].t : 60));
+  const t0 = now - span;
+  const X = (t) => ((t - t0) / span) * W;
+  const mins = Math.round(span / 60);
+  $("spark-label").textContent = `Last ${mins} minute${mins === 1 ? "" : "s"}, % of capacity`;
+  const Y = (pct) => H - 2 - (pct / 100) * (H - 4);
+  for (const p of [0, 50, 100]) svg("line", { class: "grid", x1: 0, x2: W, y1: Y(p), y2: Y(p) }, root);
+  const series = [
+    ["vram", HIST.filter((h) => h.vram != null).map((h) => [h.t, (h.vram / h.vramTotal) * 100])],
+    ["ram", HIST.map((h) => [h.t, (h.ram / h.ramTotal) * 100])],
+  ];
+  for (const [cls, pts] of series) {
+    if (pts.length < 2) continue;
+    const d = pts.map(([t, v], i) => `${i ? "L" : "M"}${X(t).toFixed(1)},${Y(v).toFixed(1)}`).join("");
+    svg("path", { class: "ar " + cls, d: `${d}L${X(pts[pts.length - 1][0]).toFixed(1)},${H}L${X(pts[0][0]).toFixed(1)},${H}Z` }, root);
+    svg("path", { class: "ln " + cls, d }, root);
+  }
+  const xh = svg("line", { class: "xh", y1: 0, y2: H, visibility: "hidden" }, root);
+  root.addEventListener("mousemove", (ev) => {
+    if (!HIST.length) return;
+    const rect = root.getBoundingClientRect();
+    const t = t0 + ((ev.clientX - rect.left) / rect.width) * span;
+    const h = HIST.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+    xh.setAttribute("x1", X(h.t)); xh.setAttribute("x2", X(h.t)); xh.setAttribute("visibility", "visible");
+    showTip(ev, `<div class="tt-h">${new Date(h.t * 1000).toLocaleTimeString()}</div>` +
+      (h.vram != null ? tipRow(VRAM_C, `VRAM ${gb(h.vram)} of ${gb(h.vramTotal)}`) : "") +
+      tipRow(RAM_C, `RAM ${gb(h.ram)} of ${gb(h.ramTotal)}`));
+  });
+  root.addEventListener("mouseleave", () => { xh.setAttribute("visibility", "hidden"); hideTip(); });
+}
+window.addEventListener("resize", () => { if (tab === "dashboard") drawSpark(); if (tab === "metrics" && lastMetrics) drawMemChart(lastMetrics.recent); });
 
 $("btn-start").onclick = () => serverAction("start");
 $("btn-stop").onclick = () => serverAction("stop");
@@ -142,12 +238,26 @@ $("btn-restart").onclick = () => serverAction("restart");
 async function serverAction(what) {
   try {
     await api("/api/server/" + what, { method: "POST" });
-    toast(what === "stop" ? "Model stopped." : "Loading the model. This takes 10-60 seconds.");
+    toast(what === "stop" ? "Model stopped." : "Loading the model. This takes 10–60 seconds.");
   } catch (e) {
     toast(e.message, true);
   }
   refresh();
 }
+
+function renderConnect() {
+  const c = S.config;
+  $("c-model").textContent = c.alias;
+  $("c-local").textContent = `http://127.0.0.1:${c.panel_port}/v1`;
+  $("c-public").innerHTML = publicUrl ? `<code>${esc(publicUrl)}/v1</code>` : `<span class="muted">ngrok is off. Run <code>ngrok http ${c.panel_port}</code></span>`;
+  $("c-key").textContent = c.api_key;
+}
+$("btn-newkey").onclick = async () => {
+  if (!confirm("Make a new API key? Apps using the old key will stop working.")) return;
+  await api("/api/apikey", { method: "POST" });
+  await refresh();
+  toast("New API key saved.");
+};
 
 // ---------- setup ----------
 function renderJob(job, prefix) {
@@ -156,36 +266,46 @@ function renderJob(job, prefix) {
   const pct = job.total ? (job.done / job.total) * 100 : 0;
   $(prefix + "-bar").style.width = (job.status === "done" ? 100 : pct).toFixed(1) + "%";
   let msg = job.message;
-  if (job.status === "running" && job.total) msg += ` - ${gbBytes(job.done)} of ${gbBytes(job.total)} (${pct.toFixed(0)}%)`;
+  if (job.status === "running" && job.total) msg += `: ${gbBytes(job.done)} of ${gbBytes(job.total)} (${pct.toFixed(0)}%)`;
   $(prefix + "-msg").textContent = msg;
-  $(prefix + "-msg").className = job.status === "error" ? "status fail" : "";
+  $(prefix + "-msg").className = job.status === "error" ? "status fail" : "muted";
 }
 
 let lastJobs = "";
+let checkOk = null;
 function renderSetup() {
   $("llama-status").textContent = S.llama.installed
     ? `Installed: llama.cpp ${S.llama.version || ""}`
     : "Not installed. Click the button to download the Windows CUDA build (about 500 MB).";
-  $("btn-install").textContent = S.llama.installed ? "Reinstall / update llama.cpp" : "Install llama.cpp";
+  $("btn-install").textContent = S.llama.installed ? "Reinstall or update llama.cpp" : "Install llama.cpp";
+  $("btn-install").className = S.llama.installed ? "" : "primary";
   $("btn-install").disabled = S.install.status === "running";
   renderJob(S.install, "install");
 
   $("repo-name").textContent = S.config.repo;
   $("m-quant").textContent = S.config.quant;
   $("model-status").textContent = S.model.downloaded
-    ? `Downloaded: ${S.model.file} (${gbBytes(S.model.size)})${S.model.vision_file ? " + vision file" : ""}`
+    ? `Downloaded: ${S.model.file} (${gbBytes(S.model.size)})${S.model.vision_file ? " plus the vision file" : ""}`
     : "Not downloaded yet.";
   $("btn-download").disabled = S.download.status === "running";
-  $("btn-download").textContent = S.model.downloaded ? "Download again / check" : `Download ${S.config.quant}`;
+  $("btn-download").textContent = S.model.downloaded ? "Download again or check files" : `Download ${S.config.quant}`;
+  $("btn-download").className = S.model.downloaded ? "" : "primary";
   renderJob(S.download, "download");
 
   const e = S.estimate;
   $("estimate-note").textContent =
     `With these settings: ${e.full_gpu ? "all" : e.gpu_layers + " of"} ${e.total_layers} layers on the GPU, ` +
     `about ${gb(e.vram_mb)} of VRAM and ${gb(e.ram_mb)} of RAM` +
-    (e.exact ? "." : " (rough guess until the model is downloaded).") + " Live use is on the Dashboard.";
+    (e.exact ? "." : " (a rough guess until the model is downloaded).") + " Live use is on the Dashboard.";
 
-  // re-run the check when a job finishes
+  const done = [checkOk === true, S.llama.installed, S.model.downloaded];
+  const firstTodo = done.indexOf(false);
+  ["step-check", "step-llama", "step-model"].forEach((id, i) => {
+    $(id).classList.toggle("done", done[i]);
+    $(id).classList.toggle("active", i === firstTodo);
+    $(id).querySelector(".step-num").innerHTML = done[i] ? '<svg class="ic"><use href="#i-check"/></svg>' : String(i + 1);
+  });
+
   const jobs = S.install.status + S.download.status;
   if (lastJobs && jobs !== lastJobs && tab === "setup") runCheck();
   lastJobs = jobs;
@@ -196,78 +316,152 @@ async function runCheck() {
     const r = await api("/api/check");
     const icon = { ok: "✓ OK", warn: "! Check", fail: "✗ Missing" };
     $("check-table").innerHTML = "<tbody>" + r.items.map((i) =>
-      `<tr><td>${esc(i.name)}</td><td class="status ${i.status}">${icon[i.status]}</td><td class="wrap">${esc(i.detail)}</td></tr>`
+      `<tr><td>${esc(i.name)}</td><td class="status ${i.status}">${icon[i.status]}</td><td class="wrap muted">${esc(i.detail)}</td></tr>`
     ).join("") + "</tbody>";
     const bad = r.items.filter((i) => i.status === "fail").length;
+    checkOk = bad === 0;
     $("check-note").textContent = bad ? `${bad} item(s) need attention before the model can run.` : "Everything needed is in place.";
+    if (S) renderSetup();
   } catch (e) {
     $("check-table").innerHTML = `<tbody><tr><td class="status fail">${esc(e.message)}</td></tr></tbody>`;
   }
 }
 $("btn-check").onclick = runCheck;
-
 $("btn-install").onclick = async () => {
   try { await api("/api/llama/install", { method: "POST" }); refresh(); }
   catch (e) { toast(e.message, true); }
 };
-
 $("btn-download").onclick = async () => {
   try { await api("/api/model/download", { method: "POST" }); refresh(); }
   catch (e) { toast(e.message, true); }
 };
 
 // ---------- metrics ----------
-function tile(label, value) {
-  return `<div class="tile"><div class="label muted">${label}</div><div class="value">${value}</div></div>`;
-}
+const stat = (label, value, unit = "", cls = "") =>
+  `<div class="stat ${cls}"><div class="v">${value}${unit ? `<small>${unit}</small>` : ""}</div><div class="k">${label}</div></div>`;
+const msParts = (ms) => (ms == null ? ["-", ""] : ms < 1000 ? [ms, "ms"] : [(ms / 1000).toFixed(1), "s"]);
+const gbParts = (mb) => (mb == null ? ["-", ""] : [(mb / 1024).toFixed(1), "GB"]);
+
 async function loadMetrics() {
   let r;
   try { r = await api("/api/metrics?limit=200"); } catch { return; }
+  lastMetrics = r;
   const s = r.summary;
+  const [avgV, avgU] = msParts(s.avg_ms_24h);
   $("d-tiles").innerHTML =
-    tile("Requests today", fmtNum(s.today)) + tile("Last hour", fmtNum(s.last_hour)) +
-    tile("Avg response time (24h)", fmtMs(s.avg_ms_24h)) + tile("Avg speed (24h)", s.avg_tps_24h ? s.avg_tps_24h + " tok/s" : "-");
+    stat("Requests today", fmtNum(s.today)) + stat("In the last hour", fmtNum(s.last_hour)) +
+    stat("Average response, 24h", avgV, avgU) + stat("Average speed, 24h", s.avg_tps_24h ?? "-", s.avg_tps_24h ? "tok/s" : "");
+  const [pv, pvu] = gbParts(s.peak_vram_24h), [pr, pru] = gbParts(s.peak_ram_24h);
+  $("m-tiles").className = "strip eight";
   $("m-tiles").innerHTML =
-    tile("Total requests", fmtNum(s.total)) + tile("Today", fmtNum(s.today)) + tile("Last hour", fmtNum(s.last_hour)) +
-    tile("Errors (24h)", fmtNum(s.errors_24h)) + tile("Avg response time (24h)", fmtMs(s.avg_ms_24h)) +
-    tile("Avg speed (24h)", s.avg_tps_24h ? s.avg_tps_24h + " tok/s" : "-") + tile("Tokens today", fmtNum(s.tokens_today));
+    stat("Total requests", fmtNum(s.total)) + stat("Today", fmtNum(s.today)) +
+    stat("Errors, 24h", fmtNum(s.errors_24h)) + stat("Average response, 24h", avgV, avgU) +
+    stat("Average speed, 24h", s.avg_tps_24h ?? "-", s.avg_tps_24h ? "tok/s" : "") + stat("Tokens today", fmtNum(s.tokens_today)) +
+    stat("Peak VRAM, 24h", pv, pvu, "vram") + stat("Peak model RAM, 24h", pr, pru, "ram");
   drawChart(s.hourly);
-  $("req-table").querySelector("tbody").innerHTML = r.recent.length
-    ? r.recent.map((x) => `<tr>
+  if (tab === "metrics") drawMemChart(r.recent);
+  renderRequests(r.recent);
+}
+
+function memCell(kind, mb, delta, total) {
+  if (mb == null) return `<td class="muted">-</td>`;
+  const pct = total ? Math.min((mb / total) * 100, 100) : 0;
+  return `<td><div class="memcell"><div class="top"><span>${gb(mb)}</span><span class="d">${esc(fmtDelta(delta))}</span></div>` +
+    (total ? `<div class="minibar ${kind}"><i style="width:${pct.toFixed(1)}%"></i></div>` : "") + `</div></td>`;
+}
+
+function renderRequests(recent) {
+  const g = S && S.hardware.gpu, vramTotal = g && !g.error ? g.vram_total_mb : null, ramTotal = S ? S.hardware.ram.total_mb : null;
+  $("req-table").querySelector("tbody").innerHTML = recent.length
+    ? recent.map((x) => `<tr>
         <td>${esc(fmtTime(x.ts))}</td>
-        <td>${esc(x.source === "remote" ? "internet " + (x.ip || "") : "this PC")}</td>
-        <td class="status ${x.status < 400 ? "ok" : "fail"}" title="${esc(x.error || "")}">${x.status < 400 ? "✓ " : "✗ "}${x.status}</td>
+        <td><span class="src">${x.source === "remote" ? `<svg class="ic"><use href="#i-globe"/></svg>Internet ${esc(x.ip || "")}` : "This PC"}</span></td>
+        <td class="status ${x.status < 400 ? "ok" : "fail"}" title="${esc(x.error || "")}">${x.status < 400 ? "✓" : "✗"} ${x.status}</td>
         <td class="num">${fmtNum(x.prompt_tokens)}</td>
         <td class="num">${fmtNum(x.completion_tokens)}</td>
         <td class="num">${fmtMs(x.duration_ms)}</td>
         <td class="num">${x.tps ? x.tps + " tok/s" : "-"}</td>
-        <td class="num">${gb(x.vram_mb)}</td></tr>`).join("")
-    : `<tr><td colspan="8" class="muted">No requests yet.</td></tr>`;
+        ${memCell("vram", x.vram_mb, x.vram_delta_mb, vramTotal)}
+        ${memCell("ram", x.ram_mb, x.ram_delta_mb, ramTotal)}</tr>`).join("")
+    : `<tr><td colspan="9" class="muted">No requests yet. Send one from the Playground.</td></tr>`;
 }
 
 function drawChart(hourly) {
   const max = Math.max(1, ...hourly.map((h) => h.count));
-  const hh = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   $("chart").innerHTML =
     `<div class="gridline"></div><span class="ymax">${max}</span>` +
-    hourly.map((h, i) => {
-      const tip = `${hh(h.start)}–${hh(h.start + 3600)}: ${h.count} request${h.count === 1 ? "" : "s"}` +
-        (h.errors ? ` (${h.errors} failed)` : "");
-      const height = h.count ? Math.max((h.count / max) * 100, 2) : 0;
-      return `<div class="col" data-tip="${esc(tip)}"><div class="b" style="height:${height}%"></div></div>`;
+    hourly.map((h) => {
+      const tip = `${hhmm(h.start)}–${hhmm(h.start + 3600)}|${h.count}|${h.errors}`;
+      const okN = h.count - (h.errors || 0);
+      const okH = okN ? Math.max((okN / max) * 100, 2) : 0;
+      const errH = h.errors ? Math.max((h.errors / max) * 100, 2) : 0;
+      return `<div class="col" data-tip="${esc(tip)}">${errH ? `<div class="e" style="height:${errH}%"></div>` : ""}${okH ? `<div class="b" style="height:${okH}%"></div>` : ""}</div>`;
     }).join("");
-  $("chart-axis").innerHTML = hourly.map((h, i) => `<span>${i % 4 === 0 || i === 23 ? (i === 23 ? "now" : hh(h.start)) : ""}</span>`).join("");
+  $("chart-axis").innerHTML = hourly.map((h, i) => `<span>${i === 23 ? "now" : i % 4 === 0 ? hhmm(h.start) : ""}</span>`).join("");
 }
 $("chart").addEventListener("mousemove", (ev) => {
   const col = ev.target.closest(".col");
-  const tt = $("tooltip");
-  if (!col) { tt.hidden = true; return; }
-  tt.textContent = col.dataset.tip;
-  tt.hidden = false;
-  tt.style.left = Math.min(ev.clientX + 12, window.innerWidth - tt.offsetWidth - 8) + "px";
-  tt.style.top = ev.clientY - 36 + "px";
+  if (!col) { hideTip(); return; }
+  const [range, n, errs] = col.dataset.tip.split("|");
+  showTip(ev, `<div class="tt-h">${esc(range)}</div>${n} request${n === "1" ? "" : "s"}` +
+    (Number(errs) ? tipRow("#FF6B85", `${errs} failed`) : ""));
 });
-$("chart").addEventListener("mouseleave", () => ($("tooltip").hidden = true));
+$("chart").addEventListener("mouseleave", hideTip);
+
+// Peak VRAM and model RAM for each of the last 40 requests, oldest on the left. Both are GB, one axis.
+function drawMemChart(recent) {
+  const box = $("memchart");
+  const rows = recent.filter((x) => x.vram_mb != null || x.ram_mb != null).slice(0, 40).reverse();
+  box.innerHTML = "";
+  if (!rows.length) {
+    box.innerHTML = `<div class="empty-chart">No memory readings yet.<br>They are recorded with each new request.</div>`;
+    return;
+  }
+  const W = box.clientWidth, H = box.clientHeight;
+  if (!W) return;
+  const padL = 40, padR = 96, padT = 10, padB = 22;
+  const maxMb = Math.max(1024, ...rows.flatMap((r) => [r.vram_mb || 0, r.ram_mb || 0]));
+  const top = Math.ceil((maxMb / 1024) * 1.1 / 2) * 2; // GB, rounded up to an even number
+  const X = (i) => padL + (rows.length === 1 ? (W - padL - padR) / 2 : (i / (rows.length - 1)) * (W - padL - padR));
+  const Y = (mb) => padT + (1 - mb / 1024 / top) * (H - padT - padB);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Peak VRAM and model RAM for each recent request" }, box);
+  for (let g = 0; g <= top; g += top / 2) {
+    svg("line", { class: "grid", x1: padL, x2: W - padR, y1: Y(g * 1024), y2: Y(g * 1024) }, root);
+    svg("text", { class: "axis-t", x: padL - 8, y: Y(g * 1024) + 4, "text-anchor": "end" }, root).textContent = g + " GB";
+  }
+  svg("text", { class: "axis-t", x: padL, y: H - 4 }, root).textContent = "older";
+  svg("text", { class: "axis-t", x: W - padR, y: H - 4, "text-anchor": "end" }, root).textContent = "latest";
+  const ends = [];
+  for (const [cls, key, name] of [["vram", "vram_mb", "VRAM"], ["ram", "ram_mb", "RAM"]]) {
+    const pts = rows.map((r, i) => [i, r[key]]).filter(([, v]) => v != null);
+    if (!pts.length) continue;
+    if (pts.length > 1) svg("path", { class: "ln " + cls, d: pts.map(([i, v], k) => `${k ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join("") }, root);
+    if (rows.length <= 30) for (const [i, v] of pts) svg("circle", { class: "pt " + cls, cx: X(i), cy: Y(v), r: 4 }, root);
+    const [li, lv] = pts[pts.length - 1];
+    ends.push({ x: X(li) + 10, y: Y(lv) + 4, text: `${name} ${gb(lv)}` });
+  }
+  if (ends.length === 2 && Math.abs(ends[0].y - ends[1].y) < 16) { // keep the end labels apart
+    const [a, b] = ends[0].y < ends[1].y ? ends : [ends[1], ends[0]];
+    const mid = (a.y + b.y) / 2;
+    a.y = mid - 8; b.y = mid + 8;
+  }
+  for (const e of ends) svg("text", { class: "end-t", x: e.x, y: e.y }, root).textContent = e.text;
+
+  const xh = svg("line", { class: "xh", y1: padT, y2: H - padB, visibility: "hidden" }, root);
+  svg("rect", { x: 0, y: 0, width: W, height: H, fill: "transparent" }, root);
+  root.addEventListener("mousemove", (ev) => {
+    const rect = root.getBoundingClientRect();
+    const px = ((ev.clientX - rect.left) / rect.width) * W;
+    const i = rows.length === 1 ? 0 : Math.max(0, Math.min(rows.length - 1, Math.round(((px - padL) / (W - padL - padR)) * (rows.length - 1))));
+    const r = rows[i];
+    xh.setAttribute("x1", X(i)); xh.setAttribute("x2", X(i)); xh.setAttribute("visibility", "visible");
+    showTip(ev, `<div class="tt-h">${esc(fmtTime(r.ts))}, ${r.source === "remote" ? "internet" : "this PC"}</div>` +
+      (r.vram_mb != null ? tipRow(VRAM_C, `VRAM ${gb(r.vram_mb)} <span class="muted">${esc(fmtDelta(r.vram_delta_mb))}</span>`) : "") +
+      (r.ram_mb != null ? tipRow(RAM_C, `Model RAM ${gb(r.ram_mb)} <span class="muted">${esc(fmtDelta(r.ram_delta_mb))}</span>`) : "") +
+      `<div class="muted">${fmtNum(r.completion_tokens)} tokens out in ${fmtMs(r.duration_ms)}</div>`);
+  });
+  root.addEventListener("mouseleave", () => { xh.setAttribute("visibility", "hidden"); hideTip(); });
+}
 
 $("btn-clear").onclick = async () => {
   if (!confirm("Delete every logged request? This cannot be undone.")) return;
@@ -275,36 +469,20 @@ $("btn-clear").onclick = async () => {
   loadMetrics();
 };
 
-// ---------- API card (Dashboard) ----------
+// ---------- ngrok ----------
 async function loadNgrok() {
   try {
     ngrokInfo = await api("/api/ngrok");
     publicUrl = ngrokInfo.url;
   } catch { ngrokInfo = null; publicUrl = null; }
-  if (S) { renderHeader(); renderApi(); renderApiTab(); }
+  if (S) { renderSide(); renderConnect(); renderApiTab(); }
 }
-function renderApi() {
-  if (!S) return;
-  const c = S.config;
-  const local = `http://127.0.0.1:${c.panel_port}/v1`;
-  const base = publicUrl ? publicUrl + "/v1" : "";
-  $("c-model").textContent = c.alias;
-  $("c-local").textContent = local;
-  $("c-public").innerHTML = publicUrl ? `<code>${esc(base)}</code>` : `<span class="muted">ngrok is not running (ngrok http ${c.panel_port})</span>`;
-  $("c-key").textContent = c.api_key;
-}
-$("btn-copykey").onclick = () => navigator.clipboard.writeText(S.config.api_key).then(() => toast("API key copied."));
-$("btn-newkey").onclick = async () => {
-  if (!confirm("Make a new API key? Apps using the old key will stop working.")) return;
-  await api("/api/apikey", { method: "POST" });
-  await refresh();
-  toast("New API key saved.");
-};
 
 // ---------- playground ----------
 const PG = { messages: [], busy: false, ctrl: null, images: [] };
 const pgReady = () => S && S.server.state === "ready";
 const pgVision = () => S && S.config.vision !== "off" && S.model.vision_file;
+const AVATAR = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="15" fill="none" stroke="url(#g-brand)" stroke-width="4" stroke-linecap="round" stroke-dasharray="66 29" transform="rotate(-90 20 20)"/><circle cx="20" cy="20" r="7" fill="none" stroke="url(#g-brand)" stroke-width="4" stroke-linecap="round" stroke-dasharray="28 16" transform="rotate(30 20 20)"/></svg>`;
 
 function renderPlayground() {
   $("pg-notready").hidden = pgReady();
@@ -355,8 +533,9 @@ function addBubble(m) {
   el.className = "msg " + m.role;
   el.innerHTML = m.role === "user"
     ? `${m.images.map((u) => `<img src="${u}" alt="attached image">`).join("")}<div class="msg-text"></div>`
-    : `<details class="think" hidden><summary>Thinking...</summary><div class="think-text"></div></details>
-       <div class="msg-text"><span class="cursor"></span></div><div class="msg-meta muted small"></div>`;
+    : `<div class="av">${AVATAR}</div><div class="bubble">
+         <details class="think" hidden><summary>Thinking</summary><div class="think-text"></div></details>
+         <div class="msg-text"><span class="cursor"></span></div><div class="msg-meta"></div></div>`;
   if (m.role === "user") el.querySelector(".msg-text").textContent = m.text;
   $("pg-messages").appendChild(el);
   pgScroll(true);
@@ -379,7 +558,7 @@ function paintBot(el, m, done) {
       : "Empty answer."}</span>`;
   }
   if (m.error) body.innerHTML += `<div class="hint error">${esc(m.error)}</div>`;
-  el.querySelector(".msg-meta").textContent = m.meta || "";
+  el.querySelector(".msg-meta").innerHTML = (m.meta || []).map((x) => `<span>${esc(x)}</span>`).join("");
   if (stick) pgScroll(true);
 }
 
@@ -415,9 +594,10 @@ async function pgSend() {
   PG.images = [];
   renderPgImages();
   $("pg-input").value = "";
+  autosize();
   PG.messages.push(user);
   addBubble(user);
-  const bot = { role: "assistant", text: "", think: "", meta: "" };
+  const bot = { role: "assistant", text: "", think: "", meta: [] };
   const payload = pgPayload();
   PG.messages.push(bot);
   const el = addBubble(bot);
@@ -471,7 +651,7 @@ async function pgSend() {
     const toks = (usage && usage.completion_tokens) || (timings && timings.predicted_n);
     const tps = timings && timings.predicted_per_second;
     bot.meta = [toks ? `${fmtNum(toks)} tokens` : "", tps ? `${tps.toFixed(1)} tok/s` : "", `${secs.toFixed(1)} s`,
-                bot.stopped ? "stopped" : ""].filter(Boolean).join(" · ");
+                bot.stopped ? "stopped" : ""].filter(Boolean);
     if (bot.error && !bot.text) { user.skip = true; bot.skip = true; } // leave failed turns out of the history
     paintBot(el, bot, true);
     pgBusy(false);
@@ -479,11 +659,22 @@ async function pgSend() {
   }
 }
 
+function autosize() {
+  const t = $("pg-input");
+  t.style.height = "auto";
+  t.style.height = Math.min(t.scrollHeight, 200) + "px";
+}
+$("pg-input").addEventListener("input", autosize);
 $("pg-send").onclick = pgSend;
 $("pg-stop").onclick = () => PG.ctrl && PG.ctrl.abort();
 $("pg-input").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); pgSend(); }
 });
+document.querySelectorAll("[data-suggest]").forEach((b) => (b.onclick = () => {
+  $("pg-input").value = b.dataset.suggest;
+  autosize();
+  pgSend();
+}));
 $("pg-temp").oninput = () => ($("pg-temp-val").textContent = Number($("pg-temp").value).toFixed(2));
 $("pg-think").onchange = () => document.querySelectorAll("#pg-messages .think").forEach((d) => {
   d.hidden = !$("pg-think").checked || !d.querySelector(".think-text").textContent;
@@ -516,7 +707,7 @@ function renderPgImages() {
   const box = $("pg-images");
   box.hidden = !PG.images.length;
   box.innerHTML = PG.images.map((u, i) =>
-    `<span class="pg-thumb"><img src="${u}" alt=""><button data-rm="${i}" title="Remove">×</button></span>`).join("");
+    `<span class="pg-thumb"><img src="${u}" alt=""><button data-rm="${i}" title="Remove" aria-label="Remove image">×</button></span>`).join("");
 }
 $("pg-images").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-rm]");
@@ -682,7 +873,7 @@ $("ap-send").onclick = async () => {
     const ok = r.status && r.status < 400;
     $("ap-r-status").textContent = r.status ? `${ok ? "✓" : "✗"} ${r.status}` : "✗ No response";
     $("ap-r-status").className = "pill " + (ok ? "ok" : "bad");
-    $("ap-r-meta").textContent = `${fmtMs(r.ms)} · ${method} ${r.url}`;
+    $("ap-r-meta").textContent = `${fmtMs(r.ms)} for ${method} ${r.url}`;
     const why = ok ? "" : apExplain(r);
     const ans = ok ? apAnswer(r.json) : null;
     const box = $("ap-r-answer");
@@ -697,36 +888,41 @@ $("ap-send").onclick = async () => {
     toast(e.message, true);
   } finally {
     btn.dataset.busy = "";
-    btn.textContent = "Send";
+    btn.textContent = "Send request";
     renderApiTab();
   }
 };
 
+function setCheck(i, status, detail) {
+  const li = document.querySelector(`#ap-check-list li[data-step="${i}"]`);
+  li.className = status;
+  li.querySelector(".ck").textContent = { ok: "✓", warn: "!", fail: "✗", run: "", idle: "" }[status];
+  const d = li.querySelector(":scope > div > span");
+  d.textContent = detail;
+  d.className = status === "fail" ? "status fail" : "muted";
+}
+
 $("ap-check").onclick = async () => {
   AP.checking = true;
   renderApiTab();
-  const rows = [];
-  const table = $("ap-check-table");
-  const draw = () => (table.innerHTML = "<tbody>" + rows.map((x) =>
-    `<tr><td>${esc(x.name)}</td><td class="status ${x.status}">${{ ok: "✓ OK", warn: "! Check", fail: "✗ Failed", run: "..." }[x.status]}</td><td class="wrap">${esc(x.detail)}</td></tr>`
-  ).join("") + "</tbody>");
-  const step = async (name, fn) => {
-    const row = { name, status: "run", detail: "Running..." };
-    rows.push(row);
-    draw();
-    try { Object.assign(row, await fn()); } catch (e) { Object.assign(row, { status: "fail", detail: e.message }); }
-    draw();
-    return row.status !== "fail";
+  [0, 1, 2].forEach((i) => setCheck(i, "idle", "Waiting"));
+  const step = async (i, fn) => {
+    setCheck(i, "run", "Running...");
+    let res;
+    try { res = await fn(); } catch (e) { res = { status: "fail", detail: e.message }; }
+    setCheck(i, res.status, res.detail);
+    return res.status !== "fail";
   };
+  const skip = (from, why) => { for (let i = from; i < 3; i++) setCheck(i, "idle", why); };
   try {
-    const reached = await step("Public URL reachable, key required", async () => {
+    const reached = await step(0, async () => {
       const r = await apRequest("public", "GET", "v1/models", null, false);
-      if (r.status === 401) return { status: "ok", detail: `${r.url} answered in ${fmtMs(r.ms)}, and refused a call without the API key, as it should.` };
+      if (r.status === 401) return { status: "ok", detail: `${r.url} answered in ${fmtMs(r.ms)} and refused a call without the key, as it should.` };
       if (r.status === 200) return { status: "fail", detail: "A call without the API key was accepted. It should get 401." };
       return { status: "fail", detail: apExplain(r) || `Unexpected status ${r.status}.` };
     });
-    if (!reached) return;
-    const loaded = await step("API key accepted", async () => {
+    if (!reached) return skip(1, "Skipped: fix the step above first.");
+    const loaded = await step(1, async () => {
       const r = await apRequest("public", "GET", "v1/models", null, true);
       if (r.status !== 200) return { status: "fail", detail: apExplain(r) || `Status ${r.status}.` };
       const m = r.json && r.json.data && r.json.data[0];
@@ -734,8 +930,8 @@ $("ap-check").onclick = async () => {
         ? { status: "ok", detail: `Model "${m.id}" is listed and loaded.` }
         : { status: "warn", detail: "The key works, but the model is not loaded. Start it on the Dashboard." };
     });
-    if (!loaded || !pgReady()) return;
-    await step("Chat answer through ngrok", async () => {
+    if (!loaded || !pgReady()) return skip(2, "Skipped: the model is not loaded.");
+    await step(2, async () => {
       const body = JSON.stringify({ model: S.config.alias, messages: [{ role: "user", content: AP_PROMPT }], max_tokens: 256 });
       const r = await apRequest("public", "POST", "v1/chat/completions", body, true);
       if (r.status !== 200) return { status: "fail", detail: apExplain(r) || `Status ${r.status}.` };

@@ -12,7 +12,11 @@ from . import config
 
 DB = config.DATA / "requests.db"
 COLUMNS = ["ts", "path", "source", "ip", "status", "stream", "prompt_tokens",
-           "completion_tokens", "duration_ms", "tps", "vram_mb", "error"]
+           "completion_tokens", "duration_ms", "tps", "vram_mb", "vram_delta_mb",
+           "ram_mb", "ram_delta_mb", "error"]
+# vram_mb: peak GPU memory in use during the request; ram_mb: peak RAM of the model process.
+# *_delta_mb: how much each grew from the start of the request to its peak.
+ADDED = {"vram_delta_mb": "INTEGER", "ram_mb": "INTEGER", "ram_delta_mb": "INTEGER"}
 _lock = threading.Lock()
 
 
@@ -29,6 +33,10 @@ def init() -> None:
             prompt_tokens INTEGER, completion_tokens INTEGER, duration_ms INTEGER,
             tps REAL, vram_mb INTEGER, error TEXT)""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests(ts)")
+        have = {r[1] for r in c.execute("PRAGMA table_info(requests)")}
+        for name, kind in ADDED.items():  # logs made before these columns existed
+            if name not in have:
+                c.execute(f"ALTER TABLE requests ADD COLUMN {name} {kind}")
 
 
 def record(row: dict) -> None:
@@ -60,6 +68,7 @@ def summary() -> dict:
         n24, err24, avg_ms = q("SELECT COUNT(*), COALESCE(SUM(status >= 400),0), AVG(CASE WHEN status < 400 THEN duration_ms END) "
                                "FROM requests WHERE ts >= ?", now - 86400)
         avg_tps = q("SELECT AVG(tps) FROM requests WHERE ts >= ? AND tps > 0", now - 86400)[0]
+        peak_vram, peak_ram = q("SELECT MAX(vram_mb), MAX(ram_mb) FROM requests WHERE ts >= ?", now - 86400)
         rows = c.execute("SELECT CAST((ts - ?) / 3600 AS INTEGER) AS b, COUNT(*), SUM(status >= 400) "
                          "FROM requests WHERE ts >= ? GROUP BY b", (first, first)).fetchall()
     buckets = [{"start": first + i * 3600, "count": 0, "errors": 0} for i in range(24)]
@@ -70,6 +79,7 @@ def summary() -> dict:
             "requests_24h": n24, "errors_24h": err24,
             "avg_ms_24h": round(avg_ms) if avg_ms else None,
             "avg_tps_24h": round(avg_tps, 1) if avg_tps else None,
+            "peak_vram_24h": peak_vram, "peak_ram_24h": peak_ram,
             "hourly": buckets}
 
 
