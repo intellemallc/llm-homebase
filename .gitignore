@@ -1,0 +1,7 @@
+# Created on first run. Never commit these: config.json holds the API key.
+data/
+models/
+bin/
+.venv/
+__pycache__/
+*.pyc

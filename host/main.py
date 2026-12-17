@@ -1,0 +1,337 @@
+"""The web app: control page (/ and /api, host PC only) and the OpenAI-compatible API (/v1)."""
+
+from __future__ import annotations
+
+import codecs
+import json
+import secrets
+import shutil
+import time
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+import httpx
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+from starlette.types import Receive, Scope, Send
+
+from . import __version__, check, config, hardware, llama, metrics, modelstore
+from .jobs import Job
+
+UI = config.ROOT / "ui"
+UI_FILES = {"app.js": "text/javascript", "style.css": "text/css"}
+LOGGED = {"chat/completions", "completions"}  # model calls that go in the request log
+server = llama.server
+install_job = Job("llama.cpp install")
+download_job = Job("model download")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    cfg = config.load()
+    metrics.init()
+    llama.kill_stale()
+    app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=10))
+    if cfg["autostart"] and llama.find_server() and modelstore.local_files(cfg)[0]:
+        try:
+            server.start()
+        except RuntimeError as e:
+            server.state, server.error = "error", str(e)
+    yield
+    await app.state.http.aclose()
+    server.stop()
+
+
+app = FastAPI(title="GLM host", version=__version__, lifespan=lifespan)
+
+
+class V1Cors(CORSMiddleware):
+    """Let browser apps on other sites call /v1. The control page (/ and /api) gets no CORS."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"].startswith("/v1"):
+            await super().__call__(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
+app.add_middleware(V1Cors, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], max_age=600)
+
+
+# ---------- who is calling ----------
+
+def forwarded(request: Request) -> bool:
+    """True when the request came through ngrok or another proxy."""
+    h = request.headers
+    return "x-forwarded-for" in h or "x-forwarded-host" in h or "forwarded" in h
+
+
+def is_local(request: Request) -> bool:
+    """True only for a browser or app on this PC (not through ngrok)."""
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1") or forwarded(request):
+        return False
+    name = request.headers.get("host", "").rsplit(":", 1)[0].strip("[]").lower()
+    return name in ("127.0.0.1", "localhost", "::1")
+
+
+def client_ip(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for", "")
+    return xff.split(",")[0].strip() if xff else (request.client.host if request.client else "")
+
+
+def local_only(request: Request) -> None:
+    if not is_local(request):
+        raise HTTPException(403, "The control page only opens on the host PC itself.")
+
+
+def key_ok(request: Request) -> bool:
+    if is_local(request):
+        return True
+    auth = request.headers.get("authorization", "")
+    given = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-api-key", "")
+    return secrets.compare_digest(given.encode(), config.load()["api_key"].encode())
+
+
+# ---------- control page ----------
+
+@app.get("/", dependencies=[Depends(local_only)], include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(UI / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/ui/{name}", dependencies=[Depends(local_only)], include_in_schema=False)
+def ui_file(name: str) -> FileResponse:
+    if name not in UI_FILES:
+        raise HTTPException(404)
+    return FileResponse(UI / name, media_type=UI_FILES[name], headers={"Cache-Control": "no-store"})
+
+
+api = APIRouter(prefix="/api", dependencies=[Depends(local_only)])
+
+
+def public_config(cfg: dict) -> dict:
+    out = dict(cfg)
+    out["hf_token"] = "set" if cfg.get("hf_token") else ""
+    return out
+
+
+@api.get("/state")
+def state():
+    cfg = config.load()
+    model, mmproj = modelstore.local_files(cfg)
+    hw = hardware.snapshot()
+    return {
+        "config": public_config(cfg),
+        "server": server.status(),
+        "install": install_job.to_dict(),
+        "download": download_job.to_dict(),
+        "llama": {"installed": bool(llama.find_server()), "version": cfg.get("llama_version", "")},
+        "model": {"downloaded": bool(model), "file": cfg["model_file"], "size": cfg["model_size"],
+                  "quant": cfg["quant"], "vision_file": bool(mmproj)},
+        "estimate": check.current_estimate(cfg, hw["gpu"]),
+        "hardware": hw,
+    }
+
+
+@api.get("/check")
+def system_check():
+    return check.run()
+
+
+@api.post("/llama/install")
+def install_llama():
+    try:
+        install_job.start(llama.install)
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@api.post("/model/download")
+def model_download():
+    """Download the file set by "quant" in data/config.json (BF16 = unquantized)."""
+    try:
+        download_job.start(modelstore.download, config.load()["quant"])
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@api.post("/server/start")
+def server_start():
+    try:
+        server.start()
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    return server.status()
+
+
+@api.post("/server/stop")
+def server_stop():
+    server.stop()
+    return server.status()
+
+
+@api.post("/server/restart")
+def server_restart():
+    server.stop()
+    return server_start()
+
+
+@api.post("/apikey")
+def regenerate_key():
+    return {"api_key": config.update(api_key=config.new_key())["api_key"]}
+
+
+@api.get("/metrics")
+def get_metrics(limit: int = 100):
+    return {"summary": metrics.summary(), "recent": metrics.recent(min(max(limit, 1), 1000))}
+
+
+@api.get("/metrics.csv")
+def metrics_csv():
+    name = time.strftime("requests-%Y%m%d-%H%M.csv")
+    return PlainTextResponse(metrics.export_csv(), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@api.post("/metrics/clear")
+def metrics_clear():
+    metrics.clear()
+    return {"ok": True}
+
+
+@api.get("/ngrok")
+async def ngrok(request: Request):
+    """The public ngrok URL, read from the ngrok agent running on this PC."""
+    port = str(config.load()["panel_port"])
+    url = None
+    try:
+        r = await request.app.state.http.get("http://127.0.0.1:4040/api/tunnels", timeout=1.5)
+        tunnels = r.json().get("tunnels", [])
+        mine = [t for t in tunnels if str(t.get("config", {}).get("addr", "")).rstrip("/").endswith(":" + port)]
+        for t in mine or tunnels:
+            if str(t.get("public_url", "")).startswith("https://"):
+                url = t["public_url"]
+                break
+    except (httpx.HTTPError, ValueError, AttributeError):
+        pass
+    return {"installed": bool(shutil.which("ngrok")), "url": url}
+
+
+app.include_router(api)
+
+
+# ---------- OpenAI-compatible API ----------
+
+def _error(status: int, message: str, code: str) -> JSONResponse:
+    return JSONResponse({"error": {"message": message, "type": code, "code": code}}, status_code=status)
+
+
+def _log(rec: dict, status: int, usage: dict | None = None, timings: dict | None = None, error: str = "") -> None:
+    usage, timings = usage or {}, timings or {}
+    ms = int((time.time() - rec["ts"]) * 1000)
+    out_tokens = usage.get("completion_tokens") or timings.get("predicted_n")
+    tps = timings.get("predicted_per_second") or (out_tokens / (ms / 1000) if out_tokens and ms else None)
+    g = hardware.gpu()
+    metrics.record({**rec, "status": status, "duration_ms": ms,
+                    "prompt_tokens": usage.get("prompt_tokens") or timings.get("prompt_n"),
+                    "completion_tokens": out_tokens,
+                    "tps": round(tps, 1) if tps else None,
+                    "vram_mb": g.get("vram_used_mb") if g else None,
+                    "error": error[:500]})
+
+
+async def _relay(resp: httpx.Response, rec: dict, logged: bool) -> AsyncIterator[bytes]:
+    """Pass the stream through and pick token counts out of it for the log."""
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    buf, usage, timings, error = "", {}, {}, ""
+    try:
+        async for chunk in resp.aiter_bytes():
+            yield chunk
+            if not logged:
+                continue
+            buf += decoder.decode(chunk)
+            *lines, buf = buf.split("\n")
+            for line in lines:
+                if not line.startswith("data:") or "{" not in line:
+                    continue
+                try:
+                    obj = json.loads(line[5:].strip())
+                except ValueError:
+                    continue
+                if isinstance(obj, dict):
+                    usage = obj.get("usage") or usage
+                    timings = obj.get("timings") or timings
+                    if obj.get("error"):
+                        error = str(obj["error"].get("message", obj["error"]) if isinstance(obj["error"], dict) else obj["error"])
+    finally:
+        await resp.aclose()
+        if logged:
+            _log(rec, 500 if error else 200, usage, timings, error)
+
+
+@app.api_route("/v1/{path:path}", methods=["GET", "POST"])
+async def v1(path: str, request: Request):
+    if not key_ok(request):
+        return _error(401, "Invalid or missing API key. Send it as the header: Authorization: Bearer <key>",
+                      "invalid_api_key")
+    cfg = config.load()
+    if path == "models":
+        return {"object": "list", "data": [{"id": cfg["alias"], "object": "model", "created": 0,
+                                            "owned_by": "local", "ready": server.state == "ready"}]}
+    if server.state != "ready":
+        return _error(503, "The model is not loaded right now. Start it from the control page on the host PC.",
+                      "model_not_ready")
+
+    body = await request.body()
+    stream = False
+    if body and request.method == "POST":
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return _error(400, "The request body is not valid JSON.", "invalid_request")
+        if isinstance(payload, dict):
+            stream = bool(payload.get("stream"))
+            if stream and path in LOGGED:  # ask for token counts in the stream
+                opts = payload.get("stream_options")
+                payload["stream_options"] = {**(opts if isinstance(opts, dict) else {}), "include_usage": True}
+                body = json.dumps(payload).encode()
+
+    logged = path in LOGGED
+    rec = {"ts": time.time(), "path": "/v1/" + path, "ip": client_ip(request),
+           "source": "remote" if forwarded(request) else "local", "stream": int(stream)}
+    url = f"http://127.0.0.1:{cfg['llama_port']}/v1/{path}"
+    if request.url.query:
+        url += "?" + request.url.query
+    http: httpx.AsyncClient = request.app.state.http
+    upstream = http.build_request(request.method, url, content=body,
+                                  headers={"content-type": request.headers.get("content-type", "application/json")})
+    try:
+        resp = await http.send(upstream, stream=True)
+    except httpx.HTTPError as e:
+        if logged:
+            _log(rec, 502, error=str(e))
+        return _error(502, f"Could not reach the model server: {e}", "upstream_error")
+
+    if stream and resp.status_code == 200:
+        return StreamingResponse(_relay(resp, rec, logged), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    data = await resp.aread()
+    await resp.aclose()
+    if logged:
+        usage, timings, error = {}, {}, ""
+        try:
+            obj = json.loads(data)
+            usage, timings = obj.get("usage") or {}, obj.get("timings") or {}
+            if resp.status_code >= 400:
+                err = obj.get("error")
+                error = str(err.get("message", err) if isinstance(err, dict) else err)
+        except (ValueError, AttributeError):
+            error = data[:300].decode("utf-8", "replace") if resp.status_code >= 400 else ""
+        _log(rec, resp.status_code, usage, timings, error)
+    return Response(data, status_code=resp.status_code,
+                    media_type=resp.headers.get("content-type", "application/json"))

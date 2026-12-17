@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GLM Host</title>
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <strong>GLM Host</strong>
+    <span class="muted" id="h-model">glm-4.6v-flash</span>
+  </div>
+  <div class="header-right">
+    <span class="pill" id="h-public" hidden></span>
+    <span class="pill" id="h-state">...</span>
+  </div>
+</header>
+
+<nav id="tabs">
+  <button data-tab="dashboard" class="active">Dashboard</button>
+  <button data-tab="setup">Setup</button>
+  <button data-tab="metrics">Metrics</button>
+</nav>
+
+<main>
+  <!-- Dashboard -->
+  <section id="tab-dashboard" class="tab active">
+    <div class="grid two">
+      <div class="card">
+        <h2>Model</h2>
+        <div class="row"><span class="label">Status</span><span id="d-state">...</span></div>
+        <div class="row"><span class="label">Model file</span><span id="d-file">-</span></div>
+        <div class="row"><span class="label">Context</span><span id="d-ctx">-</span></div>
+        <div class="row"><span class="label">Layers on GPU</span><span id="d-layers">-</span></div>
+        <div class="row"><span class="label">Vision</span><span id="d-vision">-</span></div>
+        <div class="row"><span class="label">Running for</span><span id="d-uptime">-</span></div>
+        <div class="hint error" id="d-error" hidden></div>
+        <div class="buttons">
+          <button class="primary" id="btn-start">Start</button>
+          <button id="btn-restart">Restart</button>
+          <button class="danger" id="btn-stop">Stop</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Hardware (live)</h2>
+        <div class="meter"><div class="meter-top"><span>GPU memory (VRAM)</span><span id="m-vram">-</span></div><div class="bar-bg"><div class="bar-fg" id="b-vram"></div></div></div>
+        <div class="meter"><div class="meter-top"><span>System memory (RAM)</span><span id="m-ram">-</span></div><div class="bar-bg"><div class="bar-fg" id="b-ram"></div></div></div>
+        <div class="meter"><div class="meter-top"><span>Disk free</span><span id="m-disk">-</span></div><div class="bar-bg"><div class="bar-fg" id="b-disk"></div></div></div>
+        <div class="row"><span class="label">GPU</span><span id="m-gpu">-</span></div>
+        <div class="row"><span class="label">GPU load / temp / power</span><span id="m-gpuload">-</span></div>
+        <div class="row"><span class="label">CPU</span><span id="m-cpu">-</span></div>
+      </div>
+    </div>
+    <div class="tiles" id="d-tiles"></div>
+    <div class="card">
+      <h2>API</h2>
+      <div class="row"><span class="label">Model name</span><code id="c-model">-</code></div>
+      <div class="row"><span class="label">On this PC</span><code id="c-local">-</code></div>
+      <div class="row"><span class="label">From the internet</span><span id="c-public">-</span></div>
+      <div class="row"><span class="label">API key</span><span><code id="c-key">-</code> <button id="btn-copykey">Copy</button> <button id="btn-newkey">New key</button></span></div>
+      <p class="muted small">Calls through ngrok must send <code>Authorization: Bearer &lt;key&gt;</code>. Calls on this PC don't need it. Examples are in README.md.</p>
+    </div>
+  </section>
+
+  <!-- Setup -->
+  <section id="tab-setup" class="tab">
+    <div class="card">
+      <div class="card-head"><h2>1. System check</h2><button id="btn-check">Run again</button></div>
+      <table class="table" id="check-table"><tbody><tr><td class="muted">Checking...</td></tr></tbody></table>
+      <p class="muted small" id="check-note"></p>
+    </div>
+    <div class="card">
+      <h2>2. llama.cpp (the engine)</h2>
+      <p id="llama-status" class="muted">...</p>
+      <div class="progress" id="install-progress" hidden><div class="bar-bg"><div class="bar-fg" id="install-bar"></div></div><span id="install-msg"></span></div>
+      <div class="buttons"><button class="primary" id="btn-install">Install llama.cpp</button></div>
+    </div>
+    <div class="card">
+      <h2>3. Model</h2>
+      <p class="muted small">GLM-4.6V-Flash, original unquantized weights (<span id="m-quant">BF16</span>, 17.5 GB) plus the vision file (1.7 GB), from <span id="repo-name">-</span>.
+        The model is bigger than an 8 GB GPU, so part of it runs on the CPU.</p>
+      <p id="model-status">...</p>
+      <div class="buttons"><button class="primary" id="btn-download">Download</button></div>
+      <div class="progress" id="download-progress" hidden><div class="bar-bg"><div class="bar-fg" id="download-bar"></div></div><span id="download-msg"></span></div>
+      <p class="muted small" id="estimate-note"></p>
+      <p class="muted small">Settings (context size, GPU layers, vision, ports) are in <code>data\config.json</code>. Stop the host, edit the file, then start it again.</p>
+    </div>
+  </section>
+
+  <!-- Metrics -->
+  <section id="tab-metrics" class="tab">
+    <div class="tiles" id="m-tiles"></div>
+    <div class="card">
+      <div class="card-head"><h2>Requests per hour, last 24 hours</h2></div>
+      <div class="chart" id="chart"></div>
+      <div class="chart-axis" id="chart-axis"></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Recent requests</h2>
+        <div class="buttons tight">
+          <a class="button" href="/api/metrics.csv">Export CSV</a>
+          <button class="danger" id="btn-clear">Clear log</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table" id="req-table">
+          <thead><tr><th>Date &amp; time</th><th>From</th><th>Status</th><th class="num">Prompt tok</th><th class="num">Output tok</th><th class="num">Time</th><th class="num">Speed</th><th class="num">VRAM used</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="tooltip" class="tooltip" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script src="/ui/app.js"></script>
+</body>
+</html>
