@@ -1,9 +1,10 @@
 "use strict";
-// GLM Host control page: Dashboard, Setup, Metrics. Talks to /api (host PC only).
+// GLM Host control page: Dashboard, Playground, API, Setup, Metrics. Talks to /api (host PC only).
 
 const $ = (id) => document.getElementById(id);
 let S = null;            // last /api/state
 let publicUrl = null;
+let ngrokInfo = null;   // last /api/ngrok
 let tab = "dashboard";
 
 // ---------- helpers ----------
@@ -51,15 +52,25 @@ const STATE_LABEL = {
 };
 
 // ---------- tabs ----------
-document.querySelectorAll("#tabs button").forEach((b) =>
-  b.addEventListener("click", () => {
-    tab = b.dataset.tab;
-    document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
-    document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + tab));
-    if (tab === "setup") runCheck();
-    if (tab === "metrics" || tab === "dashboard") loadMetrics();
-  })
-);
+function showTab(name) {
+  tab = name;
+  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + name));
+  if (tab === "setup") runCheck();
+  if (tab === "metrics" || tab === "dashboard") loadMetrics();
+  if (tab === "apitab") loadNgrok();
+  if (tab === "playground") $("pg-input").focus();
+}
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+document.addEventListener("click", (ev) => {
+  const link = ev.target.closest("[data-goto]");
+  if (link) { ev.preventDefault(); showTab(link.dataset.goto); }
+  const copy = ev.target.closest("[data-copy]");
+  if (copy) {
+    const text = $(copy.dataset.copy).textContent;
+    navigator.clipboard.writeText(text).then(() => toast("Copied."), () => toast("Could not copy. Select the text and press Ctrl+C.", true));
+  }
+});
 
 // ---------- state polling ----------
 async function refresh() {
@@ -74,6 +85,8 @@ async function refresh() {
   renderDashboard();
   renderSetup();
   renderApi();
+  renderPlayground();
+  renderApiTab();
 }
 
 function renderHeader() {
@@ -265,11 +278,10 @@ $("btn-clear").onclick = async () => {
 // ---------- API card (Dashboard) ----------
 async function loadNgrok() {
   try {
-    const r = await api("/api/ngrok");
-    publicUrl = r.url;
-  } catch { publicUrl = null; }
-  if (S) renderHeader();
-  if (S) renderApi();
+    ngrokInfo = await api("/api/ngrok");
+    publicUrl = ngrokInfo.url;
+  } catch { ngrokInfo = null; publicUrl = null; }
+  if (S) { renderHeader(); renderApi(); renderApiTab(); }
 }
 function renderApi() {
   if (!S) return;
@@ -287,6 +299,456 @@ $("btn-newkey").onclick = async () => {
   await api("/api/apikey", { method: "POST" });
   await refresh();
   toast("New API key saved.");
+};
+
+// ---------- playground ----------
+const PG = { messages: [], busy: false, ctrl: null, images: [] };
+const pgReady = () => S && S.server.state === "ready";
+const pgVision = () => S && S.config.vision !== "off" && S.model.vision_file;
+
+function renderPlayground() {
+  $("pg-notready").hidden = pgReady();
+  $("pg-send").disabled = !pgReady() || PG.busy;
+  $("pg-attach-label").hidden = !pgVision();
+}
+
+// GLM may put its thinking inside <think>...</think> in the answer itself, and wrap the
+// final answer in <|begin_of_box|>...<|end_of_box|>. Split those out for display.
+function splitThink(raw) {
+  let think = "", text = raw;
+  const open = text.indexOf("<think>");
+  const close = text.indexOf("</think>");
+  if (open !== -1 && (close === -1 || close > open)) {
+    if (close === -1) { think = text.slice(open + 7); text = text.slice(0, open); }
+    else { think = text.slice(open + 7, close); text = text.slice(0, open) + text.slice(close + 8); }
+  } else if (close !== -1) {
+    think = text.slice(0, close); text = text.slice(close + 8);
+  }
+  text = text.replace(/<\|begin_of_box\|>|<\|end_of_box\|>/g, "");
+  return { think: think.trim(), text: text.replace(/^\s+/, "") };
+}
+
+// Plain text with ``` code blocks, `inline code` and **bold**. Everything is escaped first.
+function fmtText(s) {
+  return s.split("```").map((part, i) => {
+    if (i % 2) {
+      const nl = part.indexOf("\n");
+      const code = nl !== -1 && /^[\w+#.-]*$/.test(part.slice(0, nl).trim()) ? part.slice(nl + 1) : part;
+      return `<pre class="code">${esc(code.replace(/\n$/, ""))}</pre>`;
+    }
+    return esc(part).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  }).join("");
+}
+
+function pgNearBottom() {
+  const box = $("pg-messages");
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+}
+function pgScroll(force) {
+  const box = $("pg-messages");
+  if (force || pgNearBottom()) box.scrollTop = box.scrollHeight;
+}
+
+function addBubble(m) {
+  $("pg-empty").hidden = true;
+  const el = document.createElement("div");
+  el.className = "msg " + m.role;
+  el.innerHTML = m.role === "user"
+    ? `${m.images.map((u) => `<img src="${u}" alt="attached image">`).join("")}<div class="msg-text"></div>`
+    : `<details class="think" hidden><summary>Thinking...</summary><div class="think-text"></div></details>
+       <div class="msg-text"><span class="cursor"></span></div><div class="msg-meta muted small"></div>`;
+  if (m.role === "user") el.querySelector(".msg-text").textContent = m.text;
+  $("pg-messages").appendChild(el);
+  pgScroll(true);
+  return el;
+}
+
+function paintBot(el, m, done) {
+  const stick = pgNearBottom();
+  const parts = splitThink(m.text);
+  const think = (m.think + (m.think && parts.think ? "\n" : "") + parts.think).trim();
+  const det = el.querySelector(".think");
+  det.hidden = !think || !$("pg-think").checked;
+  el.querySelector(".think-text").textContent = think;
+  det.querySelector("summary").textContent = !done && !parts.text ? "Thinking..." : "Thinking";
+  const body = el.querySelector(".msg-text");
+  body.innerHTML = fmtText(parts.text) + (done ? "" : '<span class="cursor"></span>');
+  if (done && !parts.text && !m.error) {
+    body.innerHTML = `<span class="muted">${m.stopped ? "Stopped." : think
+      ? "No answer yet: the model used all of its tokens thinking. Raise Max answer tokens and try again."
+      : "Empty answer."}</span>`;
+  }
+  if (m.error) body.innerHTML += `<div class="hint error">${esc(m.error)}</div>`;
+  el.querySelector(".msg-meta").textContent = m.meta || "";
+  if (stick) pgScroll(true);
+}
+
+function pgPayload() {
+  const out = [];
+  const sys = $("pg-system").value.trim();
+  if (sys) out.push({ role: "system", content: sys });
+  for (const m of PG.messages) {
+    if (m.skip) continue;
+    if (m.role === "user") {
+      out.push({ role: "user", content: m.images.length
+        ? [...m.images.map((u) => ({ type: "image_url", image_url: { url: u } })), { type: "text", text: m.text || "Describe this image." }]
+        : m.text });
+    } else {
+      out.push({ role: "assistant", content: splitThink(m.text).text });
+    }
+  }
+  return out;
+}
+
+function pgBusy(on) {
+  PG.busy = on;
+  $("pg-stop").hidden = !on;
+  $("pg-send").hidden = on;
+  renderPlayground();
+}
+
+async function pgSend() {
+  const text = $("pg-input").value.trim();
+  if ((!text && !PG.images.length) || PG.busy) return;
+  if (!pgReady()) { toast("The model is not loaded. Start it on the Dashboard.", true); return; }
+  const user = { role: "user", text, images: PG.images };
+  PG.images = [];
+  renderPgImages();
+  $("pg-input").value = "";
+  PG.messages.push(user);
+  addBubble(user);
+  const bot = { role: "assistant", text: "", think: "", meta: "" };
+  const payload = pgPayload();
+  PG.messages.push(bot);
+  const el = addBubble(bot);
+  pgBusy(true);
+  PG.ctrl = new AbortController();
+  const t0 = performance.now();
+  let usage = null, timings = null, painted = 0;
+  try {
+    const temperature = Number($("pg-temp").value);
+    const max_tokens = Math.max(16, Number($("pg-max").value) || 2048);
+    const res = await fetch("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: S.config.alias, messages: payload, stream: true, temperature, max_tokens }),
+      signal: PG.ctrl.signal,
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error((d.error && (d.error.message || d.error)) || `${res.status} ${res.statusText}`);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        let obj;
+        try { obj = JSON.parse(data); } catch { continue; }
+        if (obj.error) throw new Error(obj.error.message || JSON.stringify(obj.error));
+        const d = (obj.choices && obj.choices[0] && obj.choices[0].delta) || {};
+        if (d.reasoning_content) bot.think += d.reasoning_content;
+        if (d.content) bot.text += d.content;
+        if (obj.usage) usage = obj.usage;
+        if (obj.timings) timings = obj.timings;
+      }
+      if (performance.now() - painted > 50) { paintBot(el, bot, false); painted = performance.now(); }
+    }
+  } catch (e) {
+    if (e.name === "AbortError") bot.stopped = true;
+    else bot.error = e.message || String(e);
+  } finally {
+    PG.ctrl = null;
+    const secs = (performance.now() - t0) / 1000;
+    const toks = (usage && usage.completion_tokens) || (timings && timings.predicted_n);
+    const tps = timings && timings.predicted_per_second;
+    bot.meta = [toks ? `${fmtNum(toks)} tokens` : "", tps ? `${tps.toFixed(1)} tok/s` : "", `${secs.toFixed(1)} s`,
+                bot.stopped ? "stopped" : ""].filter(Boolean).join(" · ");
+    if (bot.error && !bot.text) { user.skip = true; bot.skip = true; } // leave failed turns out of the history
+    paintBot(el, bot, true);
+    pgBusy(false);
+    $("pg-input").focus();
+  }
+}
+
+$("pg-send").onclick = pgSend;
+$("pg-stop").onclick = () => PG.ctrl && PG.ctrl.abort();
+$("pg-input").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); pgSend(); }
+});
+$("pg-temp").oninput = () => ($("pg-temp-val").textContent = Number($("pg-temp").value).toFixed(2));
+$("pg-think").onchange = () => document.querySelectorAll("#pg-messages .think").forEach((d) => {
+  d.hidden = !$("pg-think").checked || !d.querySelector(".think-text").textContent;
+});
+$("pg-clear").onclick = () => {
+  if (PG.busy) PG.ctrl && PG.ctrl.abort();
+  PG.messages = [];
+  $("pg-messages").querySelectorAll(".msg").forEach((m) => m.remove());
+  $("pg-empty").hidden = false;
+};
+
+// Images are shrunk to at most 1280 px on the long side: smaller files, faster answers.
+function shrinkImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL("image/jpeg", 0.9));
+    };
+    img.onerror = () => reject(new Error("Could not read " + file.name));
+    img.src = URL.createObjectURL(file);
+  });
+}
+function renderPgImages() {
+  const box = $("pg-images");
+  box.hidden = !PG.images.length;
+  box.innerHTML = PG.images.map((u, i) =>
+    `<span class="pg-thumb"><img src="${u}" alt=""><button data-rm="${i}" title="Remove">×</button></span>`).join("");
+}
+$("pg-images").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-rm]");
+  if (b) { PG.images.splice(Number(b.dataset.rm), 1); renderPgImages(); }
+});
+$("pg-attach").onchange = async (ev) => {
+  for (const f of ev.target.files) {
+    try { PG.images.push(await shrinkImage(f)); } catch (e) { toast(e.message, true); }
+  }
+  ev.target.value = "";
+  renderPgImages();
+};
+
+// ---------- API tab ----------
+const AP = { target: "public", lang: "curl", checking: false, snippet: "" };
+const AP_PROMPT = "Hello! Reply with one short sentence.";
+
+function apBase() {
+  if (AP.target === "local") return `http://127.0.0.1:${S.config.panel_port}/v1`;
+  return publicUrl ? publicUrl + "/v1" : "";
+}
+
+function apSnippet(lang, base, key, model) {
+  const url = base + "/chat/completions";
+  const body = JSON.stringify({ model, messages: [{ role: "user", content: AP_PROMPT }] });
+  if (lang === "curl") return [
+    `curl ${url} \\`,
+    `  -H "Authorization: Bearer ${key}" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '${body}'`].join("\n");
+  if (lang === "ps") return [
+    `$headers = @{ Authorization = "Bearer ${key}" }`,
+    `$body = @{`,
+    `  model    = "${model}"`,
+    `  messages = @(@{ role = "user"; content = "${AP_PROMPT}" })`,
+    `} | ConvertTo-Json -Depth 5`,
+    `$r = Invoke-RestMethod -Method Post -Uri "${url}" -Headers $headers -ContentType "application/json" -Body $body`,
+    `$r.choices[0].message.content`].join("\n");
+  if (lang === "py") return [
+    `# pip install openai`,
+    `from openai import OpenAI`,
+    ``,
+    `client = OpenAI(base_url="${base}", api_key="${key}")`,
+    `reply = client.chat.completions.create(`,
+    `    model="${model}",`,
+    `    messages=[{"role": "user", "content": "${AP_PROMPT}"}],`,
+    `)`,
+    `print(reply.choices[0].message.content)`].join("\n");
+  return [
+    `const res = await fetch("${url}", {`,
+    `  method: "POST",`,
+    `  headers: { "Authorization": "Bearer ${key}", "Content-Type": "application/json" },`,
+    `  body: JSON.stringify(${body}),`,
+    `});`,
+    `const data = await res.json();`,
+    `console.log(data.choices[0].message.content);`].join("\n");
+}
+const AP_NOTES = {
+  curl: "For macOS, Linux and Git Bash. In Windows PowerShell use the PowerShell tab: the quotes work differently there.",
+  ps: "For Windows PowerShell. Paste it as a whole and press Enter.",
+  py: "Works with any OpenAI-compatible library or tool: set the base URL, the API key and the model name.",
+  js: "For Node.js 18+ or a browser. Don't put the API key in a public web page: anyone could read it.",
+};
+
+function renderApiTab() {
+  if (!S) return;
+  const c = S.config;
+  const base = apBase();
+  const shown = base || "https://YOUR-NAME.ngrok-free.app/v1";
+  $("ap-base").textContent = shown;
+  $("ap-chat").textContent = shown + "/chat/completions";
+  $("ap-model").textContent = c.alias;
+  $("ap-key").textContent = c.api_key;
+  $("ap-header").textContent = "Authorization: Bearer " + c.api_key;
+
+  const warn = $("ap-nongrok");
+  let msg = "";
+  if (AP.target === "public" && !publicUrl) {
+    msg = ngrokInfo && !ngrokInfo.installed
+      ? `ngrok is not installed on this PC, so there is no public URL. Install it (<code>winget install ngrok.ngrok</code>), then run <code>ngrok http ${c.panel_port}</code>.`
+      : `ngrok is not running, so there is no public URL yet. Run <code>ngrok http ${c.panel_port}</code> in a second window; the URL shows up here within a few seconds.`;
+  } else if (AP.target === "public" && ngrokInfo && !ngrokInfo.port_ok) {
+    msg = `ngrok forwards to <code>${esc(ngrokInfo.addr)}</code>, but this host listens on port <code>${c.panel_port}</code>, so public calls will fail. Stop ngrok and run <code>ngrok http ${c.panel_port}</code>.`;
+  }
+  warn.hidden = !msg;
+  if (warn.innerHTML !== msg) warn.innerHTML = msg;
+  $("ap-check").disabled = !publicUrl || AP.checking;
+
+  const snip = apSnippet(AP.lang, shown, c.api_key, c.alias);
+  if (snip !== AP.snippet) { AP.snippet = snip; $("ap-snippet").textContent = snip; }
+  $("ap-snippet-note").textContent = AP_NOTES[AP.lang];
+  if (!$("ap-body").value) apResetBody();
+  $("ap-send").disabled = (AP.target === "public" && !publicUrl) || $("ap-send").dataset.busy === "1";
+}
+
+function segment(id, attr, onPick) {
+  $(id).addEventListener("click", (ev) => {
+    const b = ev.target.closest("button");
+    if (!b) return;
+    $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+    onPick(b.dataset[attr]);
+    renderApiTab();
+  });
+}
+segment("ap-target", "target", (v) => (AP.target = v));
+segment("ap-lang", "lang", (v) => (AP.lang = v));
+
+function apResetBody() {
+  if (!S) return;
+  $("ap-body").value = $("ap-path").value === "v1/completions"
+    ? JSON.stringify({ model: S.config.alias, prompt: "The capital of France is", max_tokens: 32 }, null, 2)
+    : JSON.stringify({ model: S.config.alias, messages: [{ role: "user", content: AP_PROMPT }], max_tokens: 512 }, null, 2);
+}
+$("ap-reset").onclick = apResetBody;
+$("ap-path").onchange = () => {
+  const get = $("ap-path").value === "v1/models";
+  $("ap-method").value = get ? "GET" : "POST";
+  if (!get) apResetBody();
+};
+
+// One request through the host (it calls the public URL, or this PC) and the parsed answer.
+async function apRequest(target, method, path, body, withKey) {
+  const r = await api("/api/apitest", {
+    method: "POST",
+    body: { target, method, path, body: method === "POST" ? body : null, key: withKey ? S.config.api_key : "" },
+  });
+  try { r.json = JSON.parse(r.body); } catch { r.json = null; }
+  return r;
+}
+
+// What an ngrok or network failure means, in plain words.
+function apExplain(r) {
+  if (r.error) return "The request did not get through: " + r.error;
+  const body = r.body || "";
+  if (body.includes("ERR_NGROK_8012")) return `ngrok is running but cannot reach the host. Run ngrok on the host's port: ngrok http ${S.config.panel_port}`;
+  if (body.includes("ERR_NGROK_3200")) return "The ngrok URL is offline. Start ngrok again on this PC.";
+  if (body.includes("ERR_NGROK_6024") || body.includes("ngrok-skip-browser-warning")) return "ngrok showed its browser warning page instead of the API.";
+  if (r.json && r.json.error) return r.json.error.message || JSON.stringify(r.json.error);
+  return "";
+}
+
+function apAnswer(json) {
+  const m = json && json.choices && json.choices[0] && (json.choices[0].message || json.choices[0]);
+  if (!m) return null;
+  const parts = splitThink(m.content || m.text || "");
+  return { text: parts.text.trim(), think: ((m.reasoning_content || "") + parts.think).trim() };
+}
+
+$("ap-send").onclick = async () => {
+  const btn = $("ap-send");
+  const method = $("ap-method").value, path = $("ap-path").value;
+  let body = $("ap-body").value.trim();
+  if (method === "POST" && body) {
+    try { body = JSON.stringify(JSON.parse(body)); }
+    catch (e) { toast("The request body is not valid JSON: " + e.message, true); return; }
+  }
+  btn.dataset.busy = "1";
+  btn.textContent = "Waiting for the answer...";
+  renderApiTab();
+  try {
+    const r = await apRequest(AP.target, method, path, body, $("ap-usekey").checked);
+    $("ap-result").hidden = false;
+    const ok = r.status && r.status < 400;
+    $("ap-r-status").textContent = r.status ? `${ok ? "✓" : "✗"} ${r.status}` : "✗ No response";
+    $("ap-r-status").className = "pill " + (ok ? "ok" : "bad");
+    $("ap-r-meta").textContent = `${fmtMs(r.ms)} · ${method} ${r.url}`;
+    const why = ok ? "" : apExplain(r);
+    const ans = ok ? apAnswer(r.json) : null;
+    const box = $("ap-r-answer");
+    box.hidden = !(why || ans);
+    box.className = "ap-answer" + (why ? " bad" : "");
+    box.innerHTML = why ? esc(why)
+      : ans ? (ans.text ? `<span class="label">Answer</span><div>${fmtText(ans.text)}</div>`
+                        : `<span class="label">No answer text</span><div class="muted">The model used all of max_tokens thinking. Raise max_tokens in the body.</div>`)
+      : "";
+    $("ap-r-body").textContent = r.json ? JSON.stringify(r.json, null, 2) : (r.body || r.error || "");
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.dataset.busy = "";
+    btn.textContent = "Send";
+    renderApiTab();
+  }
+};
+
+$("ap-check").onclick = async () => {
+  AP.checking = true;
+  renderApiTab();
+  const rows = [];
+  const table = $("ap-check-table");
+  const draw = () => (table.innerHTML = "<tbody>" + rows.map((x) =>
+    `<tr><td>${esc(x.name)}</td><td class="status ${x.status}">${{ ok: "✓ OK", warn: "! Check", fail: "✗ Failed", run: "..." }[x.status]}</td><td class="wrap">${esc(x.detail)}</td></tr>`
+  ).join("") + "</tbody>");
+  const step = async (name, fn) => {
+    const row = { name, status: "run", detail: "Running..." };
+    rows.push(row);
+    draw();
+    try { Object.assign(row, await fn()); } catch (e) { Object.assign(row, { status: "fail", detail: e.message }); }
+    draw();
+    return row.status !== "fail";
+  };
+  try {
+    const reached = await step("Public URL reachable, key required", async () => {
+      const r = await apRequest("public", "GET", "v1/models", null, false);
+      if (r.status === 401) return { status: "ok", detail: `${r.url} answered in ${fmtMs(r.ms)}, and refused a call without the API key, as it should.` };
+      if (r.status === 200) return { status: "fail", detail: "A call without the API key was accepted. It should get 401." };
+      return { status: "fail", detail: apExplain(r) || `Unexpected status ${r.status}.` };
+    });
+    if (!reached) return;
+    const loaded = await step("API key accepted", async () => {
+      const r = await apRequest("public", "GET", "v1/models", null, true);
+      if (r.status !== 200) return { status: "fail", detail: apExplain(r) || `Status ${r.status}.` };
+      const m = r.json && r.json.data && r.json.data[0];
+      return m && m.ready
+        ? { status: "ok", detail: `Model "${m.id}" is listed and loaded.` }
+        : { status: "warn", detail: "The key works, but the model is not loaded. Start it on the Dashboard." };
+    });
+    if (!loaded || !pgReady()) return;
+    await step("Chat answer through ngrok", async () => {
+      const body = JSON.stringify({ model: S.config.alias, messages: [{ role: "user", content: AP_PROMPT }], max_tokens: 256 });
+      const r = await apRequest("public", "POST", "v1/chat/completions", body, true);
+      if (r.status !== 200) return { status: "fail", detail: apExplain(r) || `Status ${r.status}.` };
+      const a = apAnswer(r.json) || { text: "" };
+      const toks = r.json && r.json.usage ? `, ${r.json.usage.completion_tokens} tokens` : "";
+      return a.text
+        ? { status: "ok", detail: `Answered in ${fmtMs(r.ms)}${toks}: "${a.text.slice(0, 160)}"` }
+        : { status: "ok", detail: `The request worked (${fmtMs(r.ms)}${toks}), but the model was still thinking when the 256-token limit ran out.` };
+    });
+  } finally {
+    AP.checking = false;
+    renderApiTab();
+  }
 };
 
 // ---------- boot ----------

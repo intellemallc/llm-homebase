@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import json
+import re
 import secrets
 import shutil
 import time
@@ -203,22 +204,79 @@ def metrics_clear():
     return {"ok": True}
 
 
+async def _ngrok_tunnel(http: httpx.AsyncClient, port: int) -> tuple[str | None, str]:
+    """The public https URL of the ngrok tunnel (preferably the one to this port) and the address
+    it forwards to, read from the ngrok agent on this PC."""
+    try:
+        r = await http.get("http://127.0.0.1:4040/api/tunnels", timeout=1.5)
+        tunnels = r.json().get("tunnels", [])
+        mine = [t for t in tunnels if str(t.get("config", {}).get("addr", "")).rstrip("/").endswith(":" + str(port))]
+        for t in mine or tunnels:
+            if str(t.get("public_url", "")).startswith("https://"):
+                return t["public_url"], str(t.get("config", {}).get("addr", ""))
+    except (httpx.HTTPError, ValueError, AttributeError):
+        pass
+    return None, ""
+
+
 @api.get("/ngrok")
 async def ngrok(request: Request):
     """The public ngrok URL, read from the ngrok agent running on this PC."""
-    port = str(config.load()["panel_port"])
-    url = None
+    port = config.load()["panel_port"]
+    url, addr = await _ngrok_tunnel(request.app.state.http, port)
+    return {"installed": bool(shutil.which("ngrok")), "url": url, "addr": addr,
+            "port_ok": not url or addr.rstrip("/").endswith(":" + str(port))}
+
+
+TEST_PATH = re.compile(r"v1/[A-Za-z0-9_./-]*")
+SHOWN_HEADERS = ("content-type", "content-length", "date", "server")
+
+
+@api.post("/apitest")
+async def api_test(request: Request):
+    """Send one request to /v1 the way an outside app would, and report what came back.
+
+    target "public" goes out to the ngrok URL and back in through the tunnel, so it tests
+    the whole path (internet, ngrok, API key). target "local" calls this PC directly.
+    """
     try:
-        r = await request.app.state.http.get("http://127.0.0.1:4040/api/tunnels", timeout=1.5)
-        tunnels = r.json().get("tunnels", [])
-        mine = [t for t in tunnels if str(t.get("config", {}).get("addr", "")).rstrip("/").endswith(":" + port)]
-        for t in mine or tunnels:
-            if str(t.get("public_url", "")).startswith("https://"):
-                url = t["public_url"]
-                break
-    except (httpx.HTTPError, ValueError, AttributeError):
-        pass
-    return {"installed": bool(shutil.which("ngrok")), "url": url}
+        req = await request.json()
+    except ValueError:
+        raise HTTPException(400, "The request body is not valid JSON.")
+    if not isinstance(req, dict):
+        raise HTTPException(400, "Send a JSON object.")
+    cfg = config.load()
+    http: httpx.AsyncClient = request.app.state.http
+    if req.get("target", "public") == "public":
+        base, _ = await _ngrok_tunnel(http, cfg["panel_port"])
+        if not base:
+            raise HTTPException(400, f"ngrok is not running. Start it with: ngrok http {cfg['panel_port']}")
+    else:
+        base = f"http://127.0.0.1:{cfg['panel_port']}"
+    path = str(req.get("path", "")).strip().lstrip("/")
+    if not TEST_PATH.fullmatch(path) or ".." in path:
+        raise HTTPException(400, "The path must start with v1/, for example v1/chat/completions.")
+    method = str(req.get("method", "POST")).upper()
+    if method not in ("GET", "POST"):
+        raise HTTPException(400, "Method must be GET or POST.")
+    headers = {"User-Agent": "glm-host-api-test", "ngrok-skip-browser-warning": "1"}
+    key = str(req.get("key") or "").strip()
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    body = req.get("body") if method == "POST" else None
+    if body:
+        headers["Content-Type"] = "application/json"
+    url = f"{base}/{path}"
+    t0 = time.time()
+    try:
+        r = await http.request(method, url, content=str(body).encode() if body else None, headers=headers,
+                               timeout=httpx.Timeout(600, connect=15))
+    except httpx.HTTPError as e:
+        return {"url": url, "status": None, "ms": int((time.time() - t0) * 1000),
+                "error": f"{type(e).__name__}: {e}" if str(e) else type(e).__name__}
+    return {"url": url, "status": r.status_code, "ms": int((time.time() - t0) * 1000),
+            "headers": {k: v for k, v in r.headers.items() if k.lower() in SHOWN_HEADERS},
+            "body": r.text[:200_000]}
 
 
 app.include_router(api)

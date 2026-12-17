@@ -3,8 +3,10 @@
 This folder turns a Windows PC with an NVIDIA GPU into a server for one model, **GLM-4.6V-Flash** (9B, with vision). It includes:
 
 - **llama.cpp** as the engine. It has an official Windows CUDA build; vLLM does not run on Windows without WSL.
-- **A control page** at `http://127.0.0.1:8000` with 3 tabs:
+- **A control page** at `http://127.0.0.1:8998` with 5 tabs:
   - **Dashboard:** Start/Stop, live VRAM/RAM/GPU readings, today's numbers, and the API key and URL.
+  - **Playground:** chat with the model in the browser (system prompt, temperature, images, the model's thinking).
+  - **API:** the base URL, key and model name with Copy buttons, ready-made code (curl, PowerShell, Python, JavaScript), a **Run checks** button that tests the public ngrok URL end to end, and a form to send your own test request.
   - **Setup:** system check, Install llama.cpp, Download the model.
   - **Metrics:** each request with date and time, a 24-hour chart, and CSV export.
 - **Settings live in `data\config.json`** (no settings form). The defaults are made for this PC.
@@ -50,7 +52,7 @@ cd D:\Projects-Personal\Inference-LLM\for-client
 uv run python run.py
 ```
 - **The first run takes 1–2 minutes.** uv downloads Python 3.12 if needed, creates `.venv` and installs the packages.
-- **When it's ready,** the window prints the control page URL and the **API key**, then the browser opens `http://127.0.0.1:8000`.
+- **When it's ready,** the window prints the control page URL and the **API key**, then the browser opens `http://127.0.0.1:8998`.
 - **Double-clicking `start.bat` does the same thing.**
 
 **Step 3: set up in the browser** (Setup tab, top to bottom).
@@ -67,10 +69,11 @@ uv run python run.py
 - If it fails, a plain-English reason appears under the buttons. The full output is in `data\llama-server.log`.
 
 **Step 5: test it.**
+- **In the browser:** open the **Playground** tab and send a message. The answer streams in, with token count and speed under it.
 - **From a terminal** on the same PC (no key needed locally):
   ```powershell
-  curl.exe http://127.0.0.1:8000/v1/models
-  curl.exe http://127.0.0.1:8000/v1/chat/completions -H "Content-Type: application/json" -d "{\"model\":\"glm-4.6v-flash\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hi\"}]}"
+  curl.exe http://127.0.0.1:8998/v1/models
+  curl.exe http://127.0.0.1:8998/v1/chat/completions -H "Content-Type: application/json" -d "{\"model\":\"glm-4.6v-flash\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hi\"}]}"
   ```
   The first command shows `"ready": true`. The second returns the answer as JSON. With BF16, expect it to take a few seconds.
 - **Metrics tab:** the request appears with date and time, tokens, duration, speed and the VRAM in use.
@@ -79,9 +82,10 @@ uv run python run.py
 ```powershell
 winget install ngrok.ngrok
 ngrok config add-authtoken YOUR_TOKEN        # from https://dashboard.ngrok.com, one time
-ngrok http 8000
+ngrok http 8998
 ```
 - **The public URL** (`https://xxxx.ngrok-free.app`) appears in the control page header and in the **API** card on the Dashboard.
+- **Check it works from the internet:** open the **API** tab and click **Run checks**. The host calls its own public URL through ngrok and checks that a call without the key is refused (401), that the key is accepted, and that a chat request gets an answer. If ngrok points at the wrong port, the tab says so.
 - **Test it from another device:**
   ```bash
   curl https://xxxx.ngrok-free.app/v1/chat/completions \
@@ -111,7 +115,7 @@ ngrok http 8000
 5. **In the browser:** Setup, then **System check** (all ✓), Install llama.cpp, then Download (skip those two if you copied `bin` and `models`). Then **Dashboard → Start**.
 6. **Set up ngrok** (Section 1, Step 6). Use a **fixed address** so the URL doesn't change after every restart. The free ngrok plan includes one static domain (dashboard.ngrok.com → Domains):
    ```powershell
-   ngrok http 8000 --url=https://YOUR-NAME.ngrok-free.app
+   ngrok http 8998 --url=https://YOUR-NAME.ngrok-free.app
    ```
    Older ngrok versions use `--domain=YOUR-NAME.ngrok-free.app` instead of `--url`.
 7. **Send whoever will call the API** the base URL `https://YOUR-NAME.ngrok-free.app/v1`, the API key (Dashboard → API card), and the model name `glm-4.6v-flash`.
@@ -123,7 +127,7 @@ ngrok http 8000
   ```powershell
   schtasks /Create /TN "GLM Host" /SC ONLOGON /F /TR "\"C:\glm-host\start.bat\""
   where.exe ngrok      # copy the path it prints into the next command
-  schtasks /Create /TN "GLM ngrok" /SC ONLOGON /F /TR "\"C:\path\to\ngrok.exe\" http 8000 --url=https://YOUR-NAME.ngrok-free.app"
+  schtasks /Create /TN "GLM ngrok" /SC ONLOGON /F /TR "\"C:\path\to\ngrok.exe\" http 8998 --url=https://YOUR-NAME.ngrok-free.app"
   ```
   To remove them: `schtasks /Delete /TN "GLM Host" /F` and `schtasks /Delete /TN "GLM ngrok" /F`.
 - **Stop the PC from sleeping** (run once):
@@ -176,7 +180,7 @@ There is no settings form. To change something: **stop the host (Ctrl+C), edit `
 | `vision` | `"cpu"` | `"off"` if you only need text. `"gpu"` makes images faster but leaves fewer model layers on the GPU |
 | `parallel` | `1` | 2+ lets several requests run at once, but the context is split between them |
 | `autostart` / `open_browser` | `true` / `true` | Load the model / open this page when the host starts |
-| `panel_port` / `llama_port` | `8000` / `8081` | Only if another program uses those ports |
+| `panel_port` / `llama_port` | `8998` / `8999` | Only if another program uses those ports |
 | `extra_args` | `""` | Extra llama-server flags (advanced) |
 | `api_key` | random | Delete the value (`""`) to get a new key on the next start, or click **New key** on the Dashboard |
 
@@ -208,7 +212,7 @@ Reading the prompt is faster than writing the answer, because the GPU still help
 | `401 Invalid or missing API key` | Send the header `Authorization: Bearer <key>` (key on the Dashboard) |
 | `403` when opening the ngrok URL in a browser | Expected: the control page only opens on the host PC. The API at `/v1` works |
 | ngrok shows a warning page in a browser | Only browsers see it. API clients don't. Or add the header `ngrok-skip-browser-warning: 1` |
-| Port 8000 already in use | Change `panel_port` in `data/config.json` and use the new port in the ngrok command |
+| Port 8998 already in use | Change `panel_port` in `data/config.json` and use the new port in the ngrok command |
 
 ---
 

@@ -20,6 +20,8 @@
 
 <nav id="tabs">
   <button data-tab="dashboard" class="active">Dashboard</button>
+  <button data-tab="playground">Playground</button>
+  <button data-tab="apitab">API</button>
   <button data-tab="setup">Setup</button>
   <button data-tab="metrics">Metrics</button>
 </nav>
@@ -60,7 +62,104 @@
       <div class="row"><span class="label">On this PC</span><code id="c-local">-</code></div>
       <div class="row"><span class="label">From the internet</span><span id="c-public">-</span></div>
       <div class="row"><span class="label">API key</span><span><code id="c-key">-</code> <button id="btn-copykey">Copy</button> <button id="btn-newkey">New key</button></span></div>
-      <p class="muted small">Calls through ngrok must send <code>Authorization: Bearer &lt;key&gt;</code>. Calls on this PC don't need it. Examples are in README.md.</p>
+      <p class="muted small">Calls through ngrok must send <code>Authorization: Bearer &lt;key&gt;</code>. Calls on this PC don't need it. Code examples and a test button are in the <a href="#" data-goto="apitab">API tab</a>.</p>
+    </div>
+  </section>
+
+  <!-- Playground -->
+  <section id="tab-playground" class="tab">
+    <div class="pg">
+      <div class="card pg-chat">
+        <div class="hint warn" id="pg-notready" hidden>The model is not loaded. <a href="#" data-goto="dashboard">Start it on the Dashboard</a>, then come back.</div>
+        <div class="pg-messages" id="pg-messages">
+          <div class="pg-empty muted" id="pg-empty">Type a message below to chat with the model on this PC.<br>Nothing typed here leaves this computer.</div>
+        </div>
+        <div class="pg-images" id="pg-images" hidden></div>
+        <div class="pg-composer">
+          <textarea id="pg-input" rows="3" placeholder="Message the model. Enter sends, Shift+Enter adds a new line."></textarea>
+          <div class="buttons tight pg-actions">
+            <label class="button" id="pg-attach-label" title="Attach an image (vision)">Image<input type="file" id="pg-attach" accept="image/*" multiple hidden></label>
+            <button class="primary" id="pg-send">Send</button>
+            <button class="danger" id="pg-stop" hidden>Stop</button>
+          </div>
+        </div>
+      </div>
+      <div class="card pg-side">
+        <h2>Settings</h2>
+        <label class="field"><span class="label">System prompt</span>
+          <textarea id="pg-system" rows="5" placeholder="Optional. For example: You are a helpful assistant. Answer briefly."></textarea></label>
+        <label class="field"><span class="label">Temperature <span id="pg-temp-val">0.7</span></span>
+          <input type="range" id="pg-temp" min="0" max="2" step="0.05" value="0.7"></label>
+        <label class="field"><span class="label">Max answer tokens</span>
+          <input type="number" id="pg-max" min="16" max="32768" step="16" value="2048"></label>
+        <label class="check"><input type="checkbox" id="pg-think" checked> Show the model's thinking</label>
+        <div class="buttons"><button id="pg-clear">Clear chat</button></div>
+        <p class="muted small">Chats here call <code>/v1/chat/completions</code> on this PC, so they also show up in Metrics as "this PC". The chat is not saved: it is gone when you reload the page.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- API -->
+  <section id="tab-apitab" class="tab">
+    <div class="card">
+      <div class="card-head">
+        <h2>Endpoint</h2>
+        <div class="seg" id="ap-target">
+          <button data-target="public" class="active">Public (ngrok)</button>
+          <button data-target="local">This PC</button>
+        </div>
+      </div>
+      <div class="hint warn" id="ap-nongrok" hidden></div>
+      <div class="row"><span class="label">Base URL</span><span class="copyline"><code id="ap-base">-</code><button data-copy="ap-base">Copy</button></span></div>
+      <div class="row"><span class="label">Chat endpoint</span><span class="copyline"><code id="ap-chat">-</code><button data-copy="ap-chat">Copy</button></span></div>
+      <div class="row"><span class="label">Model name</span><span class="copyline"><code id="ap-model">-</code><button data-copy="ap-model">Copy</button></span></div>
+      <div class="row"><span class="label">API key</span><span class="copyline"><code id="ap-key">-</code><button data-copy="ap-key">Copy</button></span></div>
+      <div class="row"><span class="label">Header</span><span class="copyline"><code id="ap-header">-</code><button data-copy="ap-header">Copy</button></span></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Check public access</h2>
+        <button class="primary" id="ap-check">Run checks</button>
+      </div>
+      <p class="muted small">Sends three requests from this PC out to the public ngrok URL and back in through the tunnel, the same path an outside app uses. The chat request runs the model, so it takes as long as a normal answer.</p>
+      <table class="table" id="ap-check-table"><tbody><tr><td class="muted">Not run yet.</td></tr></tbody></table>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Code to copy</h2>
+        <div class="seg" id="ap-lang">
+          <button data-lang="curl" class="active">curl</button>
+          <button data-lang="ps">PowerShell</button>
+          <button data-lang="py">Python</button>
+          <button data-lang="js">JavaScript</button>
+        </div>
+      </div>
+      <div class="snippet"><pre id="ap-snippet"></pre><button class="snippet-copy" data-copy="ap-snippet">Copy</button></div>
+      <p class="muted small" id="ap-snippet-note"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Send a test request</h2></div>
+      <div class="ap-form">
+        <select id="ap-method"><option>POST</option><option>GET</option></select>
+        <select id="ap-path">
+          <option value="v1/chat/completions">/v1/chat/completions</option>
+          <option value="v1/models">/v1/models</option>
+          <option value="v1/completions">/v1/completions</option>
+        </select>
+        <label class="check"><input type="checkbox" id="ap-usekey" checked> Send the API key</label>
+        <button class="primary" id="ap-send">Send</button>
+      </div>
+      <label class="field"><span class="label">Request body (JSON)</span>
+        <textarea id="ap-body" rows="9" spellcheck="false"></textarea></label>
+      <div class="buttons tight"><button id="ap-reset">Reset body</button></div>
+      <div id="ap-result" hidden>
+        <div class="ap-status"><span class="pill" id="ap-r-status">-</span><span class="muted" id="ap-r-meta"></span></div>
+        <div class="ap-answer" id="ap-r-answer" hidden></div>
+        <div class="snippet"><pre id="ap-r-body"></pre><button class="snippet-copy" data-copy="ap-r-body">Copy</button></div>
+      </div>
     </div>
   </section>
 
