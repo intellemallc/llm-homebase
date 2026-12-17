@@ -1,23 +1,25 @@
-/* GLM Host, "Iris Night" theme.
-   Violet always means GPU memory (VRAM), teal always means system memory (RAM). */
+/* GLM Host, "Forest Black" theme.
+   Emerald always means GPU memory (VRAM), blue always means system memory (RAM). */
 :root {
-  --bg: #0D0B1F;
-  --surface: #16132E;
-  --raised: #1F1B3E;
-  --sunk: #100E25;
-  --line: #2E2957;
-  --line-soft: #241F48;
-  --text: #EEECFB;
-  --muted: #9C97C8;
-  --faint: #6F6A9C;
-  --vram: #A47CFF;
-  --ram: #1FB0AC;
-  --primary: #6D4AFF;
-  --primary-hi: #8166FF;
+  --bg: #040705;
+  --surface: #0B120E;
+  --raised: #122019;
+  --sunk: #060B08;
+  --line: #1F3528;
+  --line-soft: #15241B;
+  --text: #E6F2EC;
+  --muted: #8FA89A;
+  --faint: #627D6E;
+  --vram: #2DB872;
+  --ram: #5A9CF0;
+  --primary: #15804F;
+  --primary-hi: #1A9159;
+  --brand-a: #2DB872;
+  --brand-b: #A6E8C4;
   --ok: #4CD990;
   --warn: #F5B849;
-  --bad: #FF6B85;
-  --bars: #7D78B8;
+  --bad: #FF6B6B;
+  --bars: #4F7A63;
 
   --r-hero: 24px;
   --r-panel: 16px;
@@ -39,8 +41,8 @@
 html, body { margin: 0; min-height: 100%; }
 body {
   background:
-    radial-gradient(900px 600px at 8% -10%, rgba(164, 124, 255, .14), transparent 60%),
-    radial-gradient(800px 600px at 105% 110%, rgba(31, 176, 172, .10), transparent 60%),
+    radial-gradient(900px 600px at 8% -10%, rgba(45, 184, 114, .11), transparent 60%),
+    radial-gradient(800px 600px at 105% 110%, rgba(21, 128, 79, .10), transparent 60%),
     var(--bg);
   background-attachment: fixed;
 }
@@ -56,7 +58,7 @@ a { color: var(--vram); }
 .shell { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
 .side {
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 28px;
-  padding: 24px 16px; border-right: 1px solid var(--line-soft); background: rgba(16, 14, 37, .72);
+  padding: 24px 16px; border-right: 1px solid var(--line-soft); background: rgba(6, 11, 8, .82);
   backdrop-filter: blur(12px);
 }
 .brand { display: flex; gap: 12px; align-items: center; padding: 0 8px; }
@@ -95,7 +97,7 @@ main { flex: 1; width: 100%; max-width: 1240px; margin: 0 auto; padding: 32px 36
 }
 .foot-brand {
   font-family: var(--f-display); font-weight: 700; font-size: 15px; letter-spacing: -.01em;
-  background: linear-gradient(90deg, var(--vram), var(--ram)); -webkit-background-clip: text; background-clip: text; color: transparent;
+  background: linear-gradient(90deg, var(--brand-a), var(--brand-b)); -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 
 /* ---------- controls ---------- */
@@ -141,7 +143,7 @@ input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; 
 .pill.bad { border-color: var(--bad); color: var(--bad); }
 
 .hint { padding: 11px 14px; border-radius: var(--r-ctl); margin-top: 14px; line-height: 1.5; }
-.hint.error { background: rgba(255, 107, 133, .08); border: 1px solid rgba(255, 107, 133, .4); }
+.hint.error { background: rgba(255, 107, 107, .08); border: 1px solid rgba(255, 107, 107, .4); }
 .hint.warn { background: rgba(245, 184, 73, .07); border: 1px solid rgba(245, 184, 73, .35); margin: 0 0 16px; }
 .hint code, .ap-answer code { background: var(--raised); padding: 1px 6px; border-radius: 5px; }
 
@@ -171,8 +173,8 @@ input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; 
   position: relative; display: grid; grid-template-columns: 280px 1fr; gap: 36px; align-items: center;
   padding: 30px 34px; margin-bottom: 20px; border-radius: var(--r-hero);
   background:
-    radial-gradient(420px 320px at 140px 50%, rgba(164, 124, 255, .16), transparent 70%),
-    linear-gradient(160deg, #1D1940, var(--surface) 60%);
+    radial-gradient(420px 320px at 140px 50%, rgba(45, 184, 114, .14), transparent 70%),
+    linear-gradient(160deg, #0F1F17, var(--surface) 60%);
   border: 1px solid var(--line);
 }
 .core { position: relative; width: 260px; height: 260px; justify-self: center; }
@@ -180,8 +182,8 @@ input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; 
 .rings circle { fill: none; stroke-width: 15; }
 .rings .track { stroke: rgba(255, 255, 255, .055); }
 .rings .arc { stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray 1.4s cubic-bezier(.2, .8, .2, 1); }
-.rings .vram { stroke: var(--vram); filter: drop-shadow(0 0 8px rgba(164, 124, 255, .45)); }
-.rings .ram { stroke: var(--ram); filter: drop-shadow(0 0 8px rgba(31, 176, 172, .4)); }
+.rings .vram { stroke: var(--vram); filter: drop-shadow(0 0 8px rgba(45, 184, 114, .5)); }
+.rings .ram { stroke: var(--ram); filter: drop-shadow(0 0 8px rgba(90, 156, 240, .4)); }
 .core-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .core-state { font-family: var(--f-display); font-weight: 700; font-size: 30px; letter-spacing: -.02em; line-height: 1.1; }
 .core-state.ok { color: var(--ok); }
@@ -253,7 +255,7 @@ input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; 
 .chart .b { width: 100%; background: var(--bars); border-radius: 4px 4px 0 0; }
 .chart .e { width: 100%; background: var(--bad); border-radius: 4px 4px 0 0; }
 .chart .e + .b { border-radius: 0; }
-.chart .col:hover .b { background: #A09BD8; }
+.chart .col:hover .b { background: #6E9C83; }
 .chart .ymax { position: absolute; top: -18px; left: 0; font-size: 11.5px; color: var(--faint); }
 .chart .gridline { position: absolute; left: 0; right: 0; top: 0; border-top: 1px dashed var(--line); }
 .chart-axis { display: flex; gap: 3px; font-size: 11.5px; color: var(--faint); margin-top: 6px; }
@@ -277,7 +279,7 @@ svg .pt.vram { fill: var(--vram); }
 svg .pt.ram { fill: var(--ram); }
 svg .xh { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 3 3; }
 .tooltip {
-  position: fixed; pointer-events: none; z-index: 30; background: rgba(13, 11, 31, .95); border: 1px solid var(--line);
+  position: fixed; pointer-events: none; z-index: 30; background: rgba(4, 7, 5, .96); border: 1px solid var(--line);
   padding: 9px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.6; box-shadow: 0 10px 30px rgba(0, 0, 0, .4);
 }
 .tooltip .tt-h { color: var(--muted); margin-bottom: 2px; }
@@ -309,7 +311,7 @@ svg .xh { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 3 3; }
 .pg-suggest button { justify-content: flex-start; text-align: left; background: var(--sunk); border-color: var(--line-soft); color: var(--muted); }
 .pg-suggest button:hover { color: var(--text); border-color: var(--line); }
 .msg { max-width: 82%; line-height: 1.6; }
-.msg.user { align-self: flex-end; background: linear-gradient(160deg, #3A2C7A, #2C2366); border: 1px solid #4A3A94; border-radius: 18px 18px 6px 18px; padding: 10px 15px; }
+.msg.user { align-self: flex-end; background: linear-gradient(160deg, #135C3A, #0D4329); border: 1px solid #1D774B; border-radius: 18px 18px 6px 18px; padding: 10px 15px; }
 .msg.assistant { align-self: flex-start; display: grid; grid-template-columns: 30px 1fr; gap: 12px; max-width: 88%; }
 .msg .av { width: 30px; height: 30px; border-radius: 50%; display: grid; place-content: center; background: var(--raised); border: 1px solid var(--line); }
 .msg .av svg { width: 20px; height: 20px; }
@@ -357,7 +359,7 @@ pre.code { background: var(--sunk); border: 1px solid var(--line-soft); border-r
 .ap-status { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .ap-answer { background: rgba(76, 217, 144, .06); border: 1px solid rgba(76, 217, 144, .45); border-radius: 12px; padding: 12px 15px; line-height: 1.55; white-space: pre-wrap; }
 .ap-answer .label { display: block; font-size: 12.5px; margin-bottom: 4px; }
-.ap-answer.bad { background: rgba(255, 107, 133, .06); border-color: rgba(255, 107, 133, .45); }
+.ap-answer.bad { background: rgba(255, 107, 107, .06); border-color: rgba(255, 107, 107, .45); }
 
 .toast {
   position: fixed; bottom: 24px; right: 24px; background: var(--raised); border: 1px solid var(--line); border-left: 3px solid var(--ok);

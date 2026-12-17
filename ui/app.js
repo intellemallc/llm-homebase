@@ -75,7 +75,7 @@ function showTip(ev, html) {
 }
 const hideTip = () => ($("tooltip").hidden = true);
 const tipRow = (color, text) => `<div class="tt-r"><span class="tt-sw" style="background:${color}"></span>${text}</div>`;
-const VRAM_C = "#A47CFF", RAM_C = "#1FB0AC";
+const VRAM_C = "#2DB872", RAM_C = "#5A9CF0";
 
 const STATE_LABEL = {
   stopped: ["Stopped", ""], starting: ["Loading", "warn"], ready: ["Ready", "ok"],
@@ -404,7 +404,7 @@ $("chart").addEventListener("mousemove", (ev) => {
   if (!col) { hideTip(); return; }
   const [range, n, errs] = col.dataset.tip.split("|");
   showTip(ev, `<div class="tt-h">${esc(range)}</div>${n} request${n === "1" ? "" : "s"}` +
-    (Number(errs) ? tipRow("#FF6B85", `${errs} failed`) : ""));
+    (Number(errs) ? tipRow("#FF6B6B", `${errs} failed`) : ""));
 });
 $("chart").addEventListener("mouseleave", hideTip);
 
