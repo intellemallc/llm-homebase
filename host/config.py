@@ -17,9 +17,9 @@ DEFAULTS: dict = {
     # Where the control page and API listen. Keep 127.0.0.1: ngrok reaches it locally,
     # and nothing else on the network can.
     "host": "127.0.0.1",
-    "panel_port": 8000,
+    "panel_port": 8998,
     # llama-server runs behind the gateway on this port, on 127.0.0.1 only.
-    "llama_port": 8081,
+    "llama_port": 8999,
     # The model. Files are picked from this Hugging Face repo by quant name.
     # BF16 = the original, unquantized weights (17.5 GB) + a 1.7 GB vision file.
     "repo": "unsloth/GLM-4.6V-Flash-GGUF",
