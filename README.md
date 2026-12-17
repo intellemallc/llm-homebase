@@ -207,6 +207,7 @@ Reading the prompt is faster than writing the answer, because the GPU still help
 | `uv` is not recognized | Reopen PowerShell after installing uv. Or install it with `winget install --id=astral-sh.uv -e` |
 | System check: "No NVIDIA GPU or driver found" | Install or update the NVIDIA driver, then restart the PC |
 | "Not enough GPU memory" | Close other GPU apps and click Restart. If it still fails, set `gpu_layers` in `data\config.json` 3–5 below what the Dashboard shows |
+| VRAM stays around 1 GB but RAM fills up (about 18 GB) | The model is running on the CPU only. The Dashboard shows a warning with the reason. Usually: update the NVIDIA driver, restart the PC, then Setup → Reinstall llama.cpp and Restart. To check by hand: `Select-String data\llama-server.log -Pattern "CUDA","offloaded","usable GPU"` should show `offloaded 15/41 layers to GPU` or similar |
 | Answers are very slow | Expected with BF16 on an 8 GB GPU (Section 4). `"quant": "Q8_0"` gives near-identical quality at 2–3× the speed |
 | You ran it before this change | Delete `data/config.json` (a new API key is made) or set `"repo": "unsloth/GLM-4.6V-Flash-GGUF"`, `"quant": "BF16"`, `"gpu_layers": -1` in it |
 | "A DLL is missing (0xC0000135)" | Click **Reinstall llama.cpp**. If it still fails, install the *Microsoft Visual C++ Redistributable (x64)* |

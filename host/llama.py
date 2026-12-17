@@ -133,6 +133,39 @@ def explain(lines: list[str], code: int | None) -> str:
            f"llama-server stopped (exit code {code}). See the Logs tab."
 
 
+# ---------- did the model really go on the GPU? ----------
+
+OFFLOAD_RE = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
+CUDA_OK_RE = re.compile(r"ggml_cuda_init: found [1-9]|using device CUDA\d|loaded CUDA backend", re.I)
+CUDA_BAD_RE = re.compile(r"no usable GPU found|ggml_cuda_init: failed|failed to initialize CUDA|"
+                         r"CUDA driver version is insufficient|no CUDA-capable device", re.I)
+
+
+def gpu_report(lines: list[str], planned: int) -> dict:
+    """What llama.cpp itself says about the GPU once the model is loaded.
+
+    llama.cpp does not stop when CUDA fails: it quietly runs everything on the CPU, so the
+    only sign is in its log. This turns that into a plain warning for the Dashboard.
+    """
+    text = "\n".join(lines)
+    found = OFFLOAD_RE.findall(text)
+    offloaded = [int(found[-1][0]), int(found[-1][1])] if found else None
+    cuda_ok = bool(CUDA_OK_RE.search(text))
+    bad = CUDA_BAD_RE.search(text)
+    warning = ""
+    if bad or (not cuda_ok and planned > 0):
+        warning = ("llama.cpp could not use the NVIDIA GPU, so the whole model runs on the CPU from RAM "
+                   "(that is why RAM is high and VRAM is almost empty). Fix: update the NVIDIA driver and restart "
+                   "the PC, then Setup → Reinstall llama.cpp, then Restart the model."
+                   + (f" llama.cpp said: \"{bad.group(0)}\"." if bad else ""))
+    elif offloaded and offloaded[0] == 0:
+        warning = ("No layers went to the GPU, so the whole model runs on the CPU from RAM. "
+                   + ("The GPU did not have enough free VRAM when the model started: close games and other GPU apps "
+                      "and click Restart. If it stays at 0, set \"gpu_layers\": 14 in data\\config.json."
+                      if planned == 0 else "Check data\\llama-server.log for the reason."))
+    return {"offloaded": offloaded, "cuda": cuda_ok, "warning": warning}
+
+
 # ---------- the server process ----------
 
 def _port_busy(port: int) -> bool:
@@ -188,6 +221,7 @@ class Server:
         self.ready_at = 0.0
         self.command = ""
         self.gpu_layers: int | None = None
+        self.gpu: dict = {}  # gpu_report() once the model is loaded
         self._ps: psutil.Process | None = None
         self._lock = threading.Lock()
 
@@ -209,7 +243,9 @@ class Server:
     def status(self) -> dict:
         return {"state": self.state, "error": self.error, "pid": self.proc.pid if self.running() else None,
                 "started_at": self.started_at, "ready_at": self.ready_at, "command": self.command,
-                "gpu_layers": self.gpu_layers if self.running() else None}
+                "gpu_layers": self.gpu_layers if self.running() else None,
+                "offloaded": self.gpu.get("offloaded") if self.running() else None,
+                "gpu_warning": self.gpu.get("warning", "") if self.running() else ""}
 
     def start(self) -> None:
         with self._lock:
@@ -232,7 +268,7 @@ class Server:
                                              stdin=subprocess.DEVNULL, cwd=str(Path(args[0]).parent),
                                              creationflags=flags)
             PID_FILE.write_text(str(self.proc.pid))
-            self.state, self.error = "starting", ""
+            self.state, self.error, self.gpu = "starting", "", {}
             self.started_at, self.ready_at = time.time(), 0.0
             self.command = subprocess.list2cmdline(args)
             self.gpu_layers = ngl
@@ -244,6 +280,7 @@ class Server:
             if self.state == "starting":
                 try:
                     if httpx.get(url, timeout=2).status_code == 200:
+                        self.gpu = gpu_report(tail(3000), self.gpu_layers or 0)
                         self.state, self.ready_at = "ready", time.time()
                 except httpx.HTTPError:
                     pass

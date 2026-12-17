@@ -145,6 +145,7 @@ input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; 
 .hint { padding: 11px 14px; border-radius: var(--r-ctl); margin-top: 14px; line-height: 1.5; }
 .hint.error { background: rgba(255, 107, 107, .08); border: 1px solid rgba(255, 107, 107, .4); }
 .hint.warn { background: rgba(245, 184, 73, .07); border: 1px solid rgba(245, 184, 73, .35); margin: 0 0 16px; }
+.hint.warn.gpuwarn { margin: 14px 0 0; }
 .hint code, .ap-answer code { background: var(--raised); padding: 1px 6px; border-radius: 5px; }
 
 /* ---------- panels ---------- */

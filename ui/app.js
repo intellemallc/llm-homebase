@@ -153,8 +153,12 @@ function renderDashboard() {
   $("d-file").textContent = S.model.downloaded ? `${S.model.file}, ${gbBytes(S.model.size)}` : "Model not downloaded yet. Go to Setup.";
   $("d-ctx").textContent = fmtNum(cfg.ctx) + " tokens";
   const e = S.estimate;
-  $("d-layers").textContent = (e.full_gpu ? `All ${e.total_layers}` : `${e.gpu_layers} of ${e.total_layers}`) +
-    (e.auto ? ", automatic" : "") + (sv.gpu_layers == null ? " (planned)" : "");
+  // Once loaded, show what llama.cpp reports (its count includes the output layer, so 41 for this model).
+  $("d-layers").textContent = sv.offloaded ? `${sv.offloaded[0]} of ${sv.offloaded[1]}, per llama.cpp`
+    : (e.full_gpu ? `All ${e.total_layers}` : `${e.gpu_layers} of ${e.total_layers}`) +
+      (e.auto ? ", automatic" : "") + (sv.gpu_layers == null ? " (planned)" : "");
+  $("d-gpuwarn").hidden = !sv.gpu_warning;
+  $("d-gpuwarn").textContent = sv.gpu_warning || "";
   $("d-vision").textContent = cfg.vision === "off" ? "Off" : !S.model.vision_file ? "No vision file" : cfg.vision === "cpu" ? "On, runs on CPU" : "On, runs on GPU";
   $("d-error").hidden = !sv.error;
   $("d-error").textContent = sv.error || "";
