@@ -786,6 +786,9 @@ function renderApiTab() {
   $("ap-model").textContent = c.alias;
   $("ap-key").textContent = c.api_key;
   $("ap-header").textContent = "Authorization: Bearer " + c.api_key;
+  const keyQ = "?key=" + encodeURIComponent(c.api_key);
+  for (const what of ["start", "stop", "restart"]) $("ap-" + what).textContent = `${shown}/${what}-model${keyQ}`;
+  $("ap-status").textContent = `${shown}/model-status${keyQ}`;
 
   const warn = $("ap-nongrok");
   let msg = "";

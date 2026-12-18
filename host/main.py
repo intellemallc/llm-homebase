@@ -361,6 +361,65 @@ async def _relay(resp: httpx.Response, rec: dict, logged: bool, watch: MemoryWat
             _log(rec, 500 if error else 200, usage, timings, error, watch)
 
 
+# ---------- remote start / stop (same API key, so they work through ngrok) ----------
+# GET works too, so a plain link in any browser can press the button:
+#   https://<ngrok-url>/v1/stop-model?key=<api key>
+
+def _control_auth(request: Request) -> JSONResponse | None:
+    if key_ok(request):
+        return None
+    given = request.query_params.get("key", "")
+    if given and secrets.compare_digest(given.encode(), config.load()["api_key"].encode()):
+        return None
+    return _error(401, "Invalid or missing API key. Add ?key=<key> to the URL, or send Authorization: Bearer <key>",
+                  "invalid_api_key")
+
+
+def _control_reply(message: str) -> dict:
+    s = server.status()
+    return {"ok": True, "message": message, "state": s["state"], "error": s["error"], "model": config.load()["alias"]}
+
+
+@app.api_route("/v1/model-status", methods=["GET", "POST"])
+def remote_status(request: Request):
+    if (denied := _control_auth(request)):
+        return denied
+    return _control_reply(f"The model is {server.state}.")
+
+
+@app.api_route("/v1/start-model", methods=["GET", "POST"])
+def remote_start(request: Request):
+    if (denied := _control_auth(request)):
+        return denied
+    if server.running():
+        return _control_reply(f"The model is already {server.state}.")
+    try:
+        server.start()
+    except RuntimeError as e:
+        return _error(400, str(e), "start_failed")
+    return _control_reply("Loading the model. It takes 10-60 seconds; check /v1/model-status until state is ready.")
+
+
+@app.api_route("/v1/stop-model", methods=["GET", "POST"])
+def remote_stop(request: Request):
+    if (denied := _control_auth(request)):
+        return denied
+    server.stop()
+    return _control_reply("Model stopped.")
+
+
+@app.api_route("/v1/restart-model", methods=["GET", "POST"])
+def remote_restart(request: Request):
+    if (denied := _control_auth(request)):
+        return denied
+    server.stop()
+    try:
+        server.start()
+    except RuntimeError as e:
+        return _error(400, str(e), "start_failed")
+    return _control_reply("Restarting. The model loads again in 10-60 seconds; check /v1/model-status until state is ready.")
+
+
 @app.api_route("/v1/{path:path}", methods=["GET", "POST"])
 async def v1(path: str, request: Request):
     if not key_ok(request):
@@ -371,7 +430,8 @@ async def v1(path: str, request: Request):
         return {"object": "list", "data": [{"id": cfg["alias"], "object": "model", "created": 0,
                                             "owned_by": "local", "ready": server.state == "ready"}]}
     if server.state != "ready":
-        return _error(503, "The model is not loaded right now. Start it from the control page on the host PC.",
+        return _error(503, "The model is not loaded right now. Start it from the control page on the host PC, "
+                      "or call /v1/start-model with the API key.",
                       "model_not_ready")
 
     body = await request.body()
