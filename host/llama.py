@@ -222,6 +222,7 @@ class Server:
         self.command = ""
         self.gpu_layers: int | None = None
         self.gpu: dict = {}  # gpu_report() once the model is loaded
+        self.quant = ""      # the version (BF16, Q8_0, ...) the running process loaded
         self._ps: psutil.Process | None = None
         self._lock = threading.Lock()
 
@@ -244,6 +245,7 @@ class Server:
         return {"state": self.state, "error": self.error, "pid": self.proc.pid if self.running() else None,
                 "started_at": self.started_at, "ready_at": self.ready_at, "command": self.command,
                 "gpu_layers": self.gpu_layers if self.running() else None,
+                "quant": self.quant if self.running() else "",
                 "offloaded": self.gpu.get("offloaded") if self.running() else None,
                 "gpu_warning": self.gpu.get("warning", "") if self.running() else ""}
 
@@ -272,6 +274,7 @@ class Server:
             self.started_at, self.ready_at = time.time(), 0.0
             self.command = subprocess.list2cmdline(args)
             self.gpu_layers = ngl
+            self.quant = str(cfg["quant"]).upper()
             threading.Thread(target=self._watch, args=(self.proc, cfg["llama_port"]), daemon=True).start()
 
     def _watch(self, proc: subprocess.Popen, port: int) -> None:

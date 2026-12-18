@@ -133,6 +133,7 @@ def state():
         "llama": {"installed": bool(llama.find_server()), "version": cfg.get("llama_version", "")},
         "model": {"downloaded": bool(model), "file": cfg["model_file"], "size": cfg["model_size"],
                   "quant": cfg["quant"], "vision_file": bool(mmproj)},
+        "quants": modelstore.choices(cfg),
         "estimate": check.current_estimate(cfg, hw["gpu"]),
         "hardware": hw,
     }
@@ -152,14 +153,48 @@ def install_llama():
     return {"ok": True}
 
 
-@api.post("/model/download")
-def model_download():
-    """Download the file set by "quant" in data/config.json (BF16 = unquantized)."""
+async def _quant_arg(request: Request) -> str:
+    """The "quant" in the JSON body, or the selected one when the body has none."""
     try:
-        download_job.start(modelstore.download, config.load()["quant"])
+        body = await request.json()
+    except ValueError:
+        body = {}
+    quant = str((body or {}).get("quant") or config.load()["quant"]).strip().upper() if isinstance(body, dict) else ""
+    if not re.fullmatch(r"[A-Z0-9_]{2,20}", quant):
+        raise HTTPException(400, "Unknown model version.")
+    return quant
+
+
+@api.post("/model/download")
+async def model_download(request: Request):
+    """Download a version of the model (body {"quant": "Q8_0"}; default: the selected one).
+    When it finishes, that version is selected; Restart loads it."""
+    quant = await _quant_arg(request)
+    try:
+        download_job.start(modelstore.download, quant)
     except RuntimeError as e:
         raise HTTPException(409, str(e))
     return {"ok": True}
+
+
+@api.post("/model/use")
+async def model_use(request: Request):
+    """Switch to a version that is already downloaded, and reload the model if it is running."""
+    quant = await _quant_arg(request)
+    if download_job.status == "running":
+        raise HTTPException(409, "Wait for the download to finish first.")
+    try:
+        modelstore.use(quant)
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    restarted = server.running() and server.quant != quant
+    if restarted:
+        await asyncio.to_thread(server.stop)
+        try:
+            await asyncio.to_thread(server.start)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+    return {"ok": True, "quant": quant, "restarted": restarted}
 
 
 @api.post("/server/start")

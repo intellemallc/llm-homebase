@@ -103,6 +103,7 @@
             </dl>
             <div class="hint error" id="d-error" hidden></div>
             <div class="hint warn gpuwarn" id="d-gpuwarn" hidden></div>
+            <div class="hint warn gpuwarn" id="d-quantwarn" hidden></div>
 
             <div class="mem-keys">
               <div class="mem-key vram"><span class="sw"></span><div><b id="m-vram">-</b><span>GPU memory (VRAM), outer ring</span></div></div>
@@ -295,9 +296,11 @@
             <span class="step-num">3</span>
             <div class="panel">
               <h3>Download the model</h3>
-              <p class="muted small">GLM-4.6V-Flash, original unquantized weights (<span id="m-quant">BF16</span>, 17.5 GB) plus the vision file (1.7 GB), from <span id="repo-name">-</span>.
-                The model is bigger than an 8 GB GPU, so part of it runs on the CPU.</p>
+              <p class="muted small">GLM-4.6V-Flash from <span id="repo-name">-</span>, in the version picked below (now <span id="m-quant">BF16</span>), plus the vision file (about 1.7 GB, shared by all versions).
+                Download as many versions as you like and switch between them; the one in use loads when the model starts.</p>
+              <div class="quant-list" id="quant-list"></div>
               <p id="model-status">...</p>
+              <div class="hint warn gpuwarn" id="quant-pending" hidden></div>
               <div class="buttons"><button class="primary" id="btn-download">Download</button></div>
               <div class="progress" id="download-progress" hidden><div class="bar-bg"><div class="bar-fg" id="download-bar"></div></div><span id="download-msg"></span></div>
               <p class="muted small" id="estimate-note"></p>

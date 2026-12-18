@@ -387,3 +387,12 @@ pre.code { background: var(--sunk); border: 1px solid var(--line-soft); border-r
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* model versions (Setup) */
+.quant-list { display: grid; gap: 8px; margin: 14px 0; }
+.quant { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: var(--r-ctl); background: var(--sunk); border: 1px solid var(--line); }
+.quant.selected { border-color: var(--ok); }
+.quant > div { flex: 1; min-width: 0; }
+.quant b { display: block; }
+.quant .muted { font-size: 13px; }
+.quant button { white-space: nowrap; }

@@ -174,7 +174,7 @@ There is no settings form. To change something: **stop the host (Ctrl+C), edit `
 
 | Key | Default | When to change it |
 |---|---|---|
-| `quant` | `"BF16"` (unquantized, 17.5 GB) | Too slow: `"Q8_0"` (9.3 GB) is almost identical in quality and about 2–3× faster. `"Q4_K_M"` (5.7 GB) fits fully on the GPU and is about 6–8× faster. After changing it: Setup → Download, then Dashboard → Restart |
+| `quant` | `"BF16"` (unquantized, 17.5 GB) | Easier from the page: Setup → Download the model lists BF16, Q8_0, Q6_K and Q4_K_M; download any of them and click **Use this** to switch (a running model reloads). Too slow: `"Q8_0"` (9.3 GB, the 8-bit version; GGUF has no FP8) is almost identical in quality and about 2–3× faster. `"Q4_K_M"` (5.7 GB) fits fully on the GPU and is about 6–8× faster |
 | `gpu_layers` | `-1` (automatic) | Out of memory: a fixed number 3–5 below what automatic picked (shown on the Dashboard). `99` only for files smaller than the GPU |
 | `ctx` | `8192` | Long documents: `16384` works, but leaves 1–2 fewer layers on the GPU |
 | `vision` | `"cpu"` | `"off"` if you only need text. `"gpu"` makes images faster but leaves fewer model layers on the GPU |

@@ -292,9 +292,10 @@ function renderSetup() {
     ? `Downloaded: ${S.model.file} (${gbBytes(S.model.size)})${S.model.vision_file ? " plus the vision file" : ""}`
     : "Not downloaded yet.";
   $("btn-download").disabled = S.download.status === "running";
-  $("btn-download").textContent = S.model.downloaded ? "Download again or check files" : `Download ${S.config.quant}`;
+  $("btn-download").textContent = S.model.downloaded ? `Download ${S.config.quant} again or check files` : `Download ${S.config.quant}`;
   $("btn-download").className = S.model.downloaded ? "" : "primary";
   renderJob(S.download, "download");
+  renderQuants();
 
   const e = S.estimate;
   $("estimate-note").textContent =
@@ -339,6 +340,48 @@ $("btn-download").onclick = async () => {
   try { await api("/api/model/download", { method: "POST" }); refresh(); }
   catch (e) { toast(e.message, true); }
 };
+
+// ---------- model versions (BF16, Q8_0, ...) ----------
+let quantBusy = false;
+let quantHtml = "";
+function quantPending() {
+  // The model is running a different version than the selected one (e.g. right after a download).
+  const sv = S.server;
+  return sv.quant && sv.quant !== S.config.quant ? sv.quant : "";
+}
+function renderQuants() {
+  const dl = S.download.status === "running";
+  const html = (S.quants || []).map((q) => {
+    const loaded = S.server.quant === q.quant;
+    const status = q.selected ? (loaded ? "In use, loaded now" : "Selected") : q.downloaded ? "Downloaded" : "Not downloaded";
+    const btn = q.selected ? `<button disabled>In use</button>`
+      : q.downloaded ? `<button class="primary" data-quant-use="${esc(q.quant)}" ${dl || quantBusy ? "disabled" : ""}>Use this</button>`
+      : `<button data-quant-get="${esc(q.quant)}" ${dl || quantBusy ? "disabled" : ""}>Download</button>`;
+    return `<div class="quant ${q.selected ? "selected" : ""}"><div><b>${esc(q.label)}</b>` +
+      `<span class="muted">${esc(q.note)} ${q.downloaded ? "" : "About "}${gbBytes(q.size)}. ${status}.</span></div>${btn}</div>`;
+  }).join("");
+  if (html !== quantHtml) { quantHtml = html; $("quant-list").innerHTML = html; }
+  const old = quantPending();
+  const msg = old ? `The model is still running ${old}. Restart it on the Dashboard to load ${S.config.quant}.` : "";
+  for (const id of ["quant-pending", "d-quantwarn"]) { $(id).hidden = !msg; $(id).textContent = msg; }
+}
+$("quant-list").addEventListener("click", async (ev) => {
+  const use = ev.target.closest("[data-quant-use]"), get = ev.target.closest("[data-quant-get]");
+  if (!use && !get) return;
+  const quant = (use || get).dataset[use ? "quantUse" : "quantGet"];
+  quantBusy = true; quantHtml = ""; renderQuants();
+  try {
+    if (use) {
+      const r = await api("/api/model/use", { method: "POST", body: { quant } });
+      toast(r.restarted ? `Switched to ${quant}. Loading it now, this takes 10–60 seconds.` : `Switched to ${quant}. It loads when you start the model.`);
+    } else {
+      await api("/api/model/download", { method: "POST", body: { quant } });
+      toast(`Downloading ${quant}. The model keeps running the current version until you restart it.`);
+    }
+  } catch (e) { toast(e.message, true); }
+  quantBusy = false; quantHtml = "";
+  refresh();
+});
 
 // ---------- metrics ----------
 const stat = (label, value, unit = "", cls = "") =>
